@@ -450,7 +450,7 @@ func (r *adding) resolves(ctx context.Context, run []*picked) error {
 func (r *adding) warn(ctx context.Context, findings []proxy.Finding) {
 	for _, f := range findings {
 		if w, _ := rules.Lookup(f.Code); w.Held != "recreate" && w.Held != "status" {
-			say(ctx, r.u, rules.Plain(f.Code, f.Resource, f.Message))
+			sayAs(ctx, r.u, ui.RoleWarn, rules.Plain(f.Code, f.Resource, f.Message))
 		}
 	}
 }

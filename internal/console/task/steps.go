@@ -19,6 +19,9 @@ import (
 // next step.
 func say(ctx context.Context, u *ui.UI, line string) { _ = u.Say(ctx, line) }
 
+// sayAs is say in role: a warning, an error, or output the reader asked for.
+func sayAs(ctx context.Context, u *ui.UI, role ui.Role, line string) { _ = u.SayAs(ctx, role, line) }
+
 // sayer is say for the host's lines.
 func sayer(ctx context.Context, u *ui.UI) func(string) {
 	return func(line string) { say(ctx, u, line) }
@@ -149,9 +152,9 @@ func tryKey(ctx context.Context, u *ui.UI, h *host.Host, step string, p proxy.Pr
 		say(ctx, u, fmt.Sprintf("%s refused the %s (%d)", p.Name, what, status))
 		return "", true, nil
 	case status != 0:
-		say(ctx, u, fmt.Sprintf("%s: %s not checked: %s answered %d", p.Name, what, check.URL(), status))
+		sayAs(ctx, u, ui.RoleWarn, fmt.Sprintf("%s: %s not checked: %s answered %d", p.Name, what, check.URL(), status))
 	default:
-		say(ctx, u, p.Name+": "+what+" not checked: "+listErr.Error())
+		sayAs(ctx, u, ui.RoleWarn, p.Name+": "+what+" not checked: "+listErr.Error())
 	}
 	return "key not checked", false, nil
 }

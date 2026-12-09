@@ -42,10 +42,8 @@ func (p paid) Update(msg tea.Msg) (Piece, *Answer) {
 		if p.now().Sub(p.created) >= EnterWait && p.cursor < len(p.q.Options) {
 			return p, &Answer{Value: p.q.Options[p.cursor].Value}
 		}
-	case "up":
-		p.cursor = max(0, p.cursor-1)
-	case "down":
-		p.cursor = max(0, min(len(p.q.Options)-1, p.cursor+1))
+	case "up", "down", "home", "end":
+		p.cursor = move(k.String(), p.cursor, len(p.q.Options))
 	}
 	return p, nil
 }
@@ -53,12 +51,8 @@ func (p paid) Update(msg tea.Msg) (Piece, *Answer) {
 func (p paid) View(width, height int) string {
 	lines := []string{p.q.Prompt}
 	for i, o := range p.q.Options {
-		mark := "  "
-		if i == p.cursor {
-			mark = "> "
-		}
-		lines = append(lines, mark+o.Label)
+		lines = append(lines, row(o.Label, i, p.cursor, width))
 	}
-	lines = append(lines, footer(p.q, "↑↓ move · enter pick"))
+	lines = append(lines, footer(p.q, "↑↓", "move", "enter", "pick"))
 	return fit(lines, width, height, 1+p.cursor)
 }

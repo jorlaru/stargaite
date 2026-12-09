@@ -6,6 +6,7 @@ package guided
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -22,6 +23,10 @@ import (
 // Tea prints a line at once, on whichever screen was drawn last (research:
 // RB section 0.6), and draws a frame at most 1/60 s after it changes.
 const releaseWait = 100 * time.Millisecond
+
+// frameWait is the hold after any other answer: two frames, room for the
+// one without the question to be drawn.
+const frameWait = 2 * time.Second / 60
 
 // Messages from the bridge.
 type (
@@ -40,6 +45,7 @@ type (
 	}
 	doneMsg    struct{}
 	releaseMsg struct{}
+	tickMsg    struct{ reply chan<- result } // a second of the work asked with reply
 )
 
 // Model is the root model: the step bar and the asked piece, under the
@@ -76,8 +82,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case askMsg:
 		m.ask = &msg
 		m.piece = newPiece(msg.q)
-		if msg.q.Kind == ui.KindReveal {
+		switch msg.q.Kind {
+		case ui.KindReveal:
 			m.holding = true
+		case ui.KindWork:
+			return m, tick(msg.reply)
+		}
+	case tickMsg:
+		if m.ask != nil && m.ask.reply == msg.reply {
+			return m, tick(msg.reply)
 		}
 	case cancelMsg:
 		if m.ask != nil && m.ask.reply == msg.reply {
@@ -141,8 +154,17 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // the room left would scroll that frame's first rows into the history, and
 // after a reveal it would land on the alternate screen.
 func (m Model) answered() (tea.Model, tea.Cmd) {
+	wait := frameWait
+	if _, revealed := m.piece.(*reveal); revealed {
+		wait = releaseWait
+	}
 	m.ask, m.piece, m.holding = nil, nil, true
-	return m, tea.Tick(releaseWait, func(time.Time) tea.Msg { return releaseMsg{} })
+	return m, tea.Tick(wait, func(time.Time) tea.Msg { return releaseMsg{} })
+}
+
+// tick redraws the work asked with reply in a second.
+func tick(reply chan<- result) tea.Cmd {
+	return tea.Tick(time.Second, func(time.Time) tea.Msg { return tickMsg{reply} })
 }
 
 // printLine prints a said line above the frame, then tells the bridge, so the
@@ -181,8 +203,11 @@ func (m Model) View() tea.View {
 		return tea.View{}
 	}
 	var lines []string
-	if m.ask != nil && m.ask.q.Bar.Current >= 0 {
-		lines = append(lines, stepBar(m.ask.q.Bar, m.width))
+	if b := m.ask; b != nil && b.q.Bar.Current >= 0 {
+		if b.q.Bar.Task != "" {
+			lines = append(lines, ansi.Truncate(piece.Strong(b.q.Bar.Task)+piece.Dim(fmt.Sprintf("  step %d of %d", b.q.Bar.Current+1, len(b.q.Bar.Titles))), m.width, "…"))
+		}
+		lines = append(lines, stepBar(b.q.Bar, m.width))
 	}
 	lines = append(lines, "")
 	var v tea.View
@@ -204,24 +229,25 @@ func (m Model) View() tea.View {
 	return v
 }
 
-// stepBar is "✓ done → ● current → pending" in width cells: the done steps
-// lose their titles first, then the bar is cut.
+// stepBar is "✓ done → ● current → pending" in width cells, done green,
+// current bold cyan, pending dim: the done steps lose their titles first,
+// then the bar is cut.
 func stepBar(b ui.Bar, width int) string {
 	join := func(short bool) string {
 		parts := make([]string, len(b.Titles))
 		for i, t := range b.Titles {
 			switch {
 			case i < b.Current && short:
-				parts[i] = "✓"
+				parts[i] = piece.Green("✓")
 			case i < b.Current:
-				parts[i] = "✓ " + t
+				parts[i] = piece.Green("✓ " + t)
 			case i == b.Current:
-				parts[i] = "● " + t
+				parts[i] = piece.Strong("● " + t)
 			default:
-				parts[i] = t
+				parts[i] = piece.Dim(t)
 			}
 		}
-		return strings.Join(parts, " → ")
+		return strings.Join(parts, piece.Dim(" → "))
 	}
 	s := join(false)
 	if ansi.StringWidth(s) > width {

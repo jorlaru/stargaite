@@ -299,7 +299,7 @@ func (g *upgrading) start(ctx context.Context) (string, error) {
 	if ok {
 		ok = g.checked(ctx)
 	} else {
-		say(ctx, u, upErr.Error())
+		sayAs(ctx, u, ui.RoleError, upErr.Error())
 	}
 	done, verb := "upgraded", "the upgrade"
 	if g.rebuild {
@@ -323,12 +323,12 @@ func (g *upgrading) start(ctx context.Context) (string, error) {
 func (g *upgrading) checked(ctx context.Context) bool {
 	var v proxy.VersionReply
 	if err := g.px.Call(ctx, &v, "version", nil); err != nil {
-		say(ctx, g.u, err.Error())
+		sayAs(ctx, g.u, ui.RoleError, err.Error())
 		return false
 	}
 	valid, err := g.px.ValidateExit(ctx)
 	if err != nil {
-		say(ctx, g.u, err.Error())
+		sayAs(ctx, g.u, ui.RoleError, err.Error())
 		return false
 	}
 	if v.Version != g.clone {

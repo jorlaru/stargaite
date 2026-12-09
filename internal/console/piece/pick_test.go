@@ -79,27 +79,27 @@ func TestPickFilterAndEnter(t *testing.T) {
 
 func TestPickFilterCaseInsensitive(t *testing.T) {
 	p, _ := send(t, Pick(hundred("model")), typed("VENDOR-09")...)
-	v := p.View(80, 24)
-	if !strings.Contains(v, "> vendor-09/model-090") || strings.Contains(v, "vendor-08") {
+	v := read(p.View(80, 24))
+	if !strings.Contains(v, "› vendor-09/model-090") || strings.Contains(v, "vendor-08") {
 		t.Fatalf("view:\n%s", v)
 	}
 	p, _ = send(t, p, keyDown, typed("/")[0]) // a filter change puts the cursor on the first match
-	if v := p.View(80, 24); !strings.Contains(v, "> vendor-09/model-090") {
+	if v := read(p.View(80, 24)); !strings.Contains(v, "› vendor-09/model-090") {
 		t.Fatalf("cursor not back on the first match:\n%s", v)
 	}
 	p, _ = send(t, p, keyDown, keyBack) // so does a Backspace
-	if v := p.View(80, 24); !strings.Contains(v, "> vendor-09/model-090") {
+	if v := read(p.View(80, 24)); !strings.Contains(v, "› vendor-09/model-090") {
 		t.Fatalf("cursor not back on the first match after backspace:\n%s", v)
 	}
 }
 
 func TestPickAt80x24(t *testing.T) {
-	v := Pick(hundred("model")).View(80, 21)
+	v := read(Pick(hundred("model")).View(80, 21))
 	fits(t, v, 80, 21)
-	if !strings.Contains(v, " more)") || !strings.Contains(v, "filter: type to filter") {
+	if !strings.Contains(v, "↓ 84 more") || !strings.Contains(v, "filter: type to filter") {
 		t.Fatalf("view:\n%s", v)
 	}
-	if !strings.HasSuffix(v, "↑↓ move · type to filter · enter pick · esc menu · ctrl+c quit") {
+	if !strings.HasSuffix(v, "↑↓ move  enter pick  type filter  esc leave  ctrl+c quit") {
 		t.Fatalf("footer:\n%s", v)
 	}
 }
@@ -110,14 +110,14 @@ func TestPickWindowsAfterResize(t *testing.T) {
 		downs = append(downs, keyDown)
 	}
 	p, _ := send(t, Pick(hundred("model")), downs...)
-	want := "> vendor-03/model-030"
+	want := "› vendor-03/model-030"
 	for _, size := range [][2]int{{60, 9}, {100, 37}, {60, 9}, {20, 3}, {10, 1}} {
-		v := p.View(size[0], size[1])
+		v := read(p.View(size[0], size[1]))
 		fits(t, v, size[0], size[1])
 		if size[0] >= 21 && !strings.Contains(v, want) {
 			t.Fatalf("at %dx%d the selected row is hidden:\n%s", size[0], size[1], v)
 		}
-		if !strings.Contains(v, "> ") {
+		if !strings.Contains(v, "› ") {
 			t.Fatalf("at %dx%d no selected row:\n%s", size[0], size[1], v)
 		}
 	}
@@ -128,7 +128,7 @@ func TestPickEscAtHomeIgnored(t *testing.T) {
 	if a != nil {
 		t.Fatalf("esc at home answered %+v", *a)
 	}
-	if v := p.View(80, 24); strings.Contains(v, "esc menu") {
+	if v := read(p.View(80, 24)); strings.Contains(v, "esc leave") {
 		t.Fatalf("home footer offers esc:\n%s", v)
 	}
 	_, a = send(t, p, keyEnter)
@@ -155,17 +155,17 @@ func TestPickCtrlCQuits(t *testing.T) {
 
 func TestPickIgnoresPaste(t *testing.T) {
 	p := Pick(hundred("model"))
-	before := p.View(80, 24)
+	before := read(p.View(80, 24))
 	p, a := send(t, p, tea.PasteMsg{Content: "vendor-05"}, keyCtrlV)
-	if a != nil || p.View(80, 24) != before {
-		t.Fatalf("paste changed the pick: %+v\n%s", a, p.View(80, 24))
+	if a != nil || read(p.View(80, 24)) != before {
+		t.Fatalf("paste changed the pick: %+v\n%s", a, read(p.View(80, 24)))
 	}
 }
 
 func TestPickNoMatch(t *testing.T) {
 	p, _ := send(t, Pick(hundred("model")), typed("zz")...)
-	v := p.View(80, 24)
-	if !strings.Contains(v, `nothing matches "zz"`) || strings.Contains(v, "> ") {
+	v := read(p.View(80, 24))
+	if !strings.Contains(v, `nothing matches "zz"`) || strings.Contains(v, "› ") {
 		t.Fatalf("view:\n%s", v)
 	}
 	p, a := send(t, p, keyEnter, keyDown, keyUp)
@@ -179,7 +179,7 @@ func TestPickNoMatch(t *testing.T) {
 }
 
 // unmarked is a line of a pick without its cursor mark.
-func unmarked(l string) string { return strings.TrimPrefix(strings.TrimPrefix(l, "> "), "  ") }
+func unmarked(l string) string { return strings.TrimPrefix(strings.TrimPrefix(l, "› "), "  ") }
 
 // lineBefore is the line of view just above the row want, unmarked, or fails.
 func lineBefore(t *testing.T, view, want string) string {
@@ -198,27 +198,27 @@ func TestPickGroups(t *testing.T) {
 	q := ui.Question{ID: "model", Step: "model", Prompt: "Which model?", Kind: ui.KindPick, Options: []ui.Option{
 		{Value: "a1", Label: "a1", Group: "A"}, {Value: "a2", Label: "a2", Group: "A"},
 		{Value: "b1", Label: "b1", Group: "B"}, {Value: "x", Label: "x"}}}
-	v := Pick(q).View(80, 24)
+	v := read(Pick(q).View(80, 24))
 	if lineBefore(t, v, "a1") != "── A" || lineBefore(t, v, "a2") != "a1" ||
 		lineBefore(t, v, "b1") != "── B" || lineBefore(t, v, "x") != "b1" {
 		t.Fatalf("headings:\n%s", v)
 	}
 	p, _ := send(t, Pick(q), keyDown)
-	if v := p.View(80, 24); !strings.Contains(v, "> a2") {
+	if v := read(p.View(80, 24)); !strings.Contains(v, "› a2") {
 		t.Fatalf("down from a1:\n%s", v)
 	}
 	if _, a := send(t, p, keyDown, keyEnter); a == nil || a.Value != "b1" {
 		t.Fatalf("down from a2, enter: %+v; want b1, the heading skipped", a)
 	}
 	p, _ = send(t, Pick(q), typed("b")...)
-	v = p.View(80, 24)
+	v = read(p.View(80, 24))
 	if lineBefore(t, v, "b1") != "── B" || strings.Contains(v, "A") || strings.Contains(v, "a1") {
 		t.Fatalf("filter b:\n%s", v)
 	}
 	// The filter reads the group as well as the label.
 	q.Options = append(q.Options, ui.Option{Value: "q1", Label: "q1", Group: "Zed"})
 	p, _ = send(t, Pick(q), typed("zed")...)
-	if v = p.View(80, 24); lineBefore(t, v, "q1") != "── Zed" {
+	if v = read(p.View(80, 24)); lineBefore(t, v, "q1") != "── Zed" {
 		t.Fatalf("filter zed:\n%s", v)
 	}
 }
@@ -234,17 +234,20 @@ func TestPickGroupsWindow(t *testing.T) {
 		downs = append(downs, keyDown)
 	}
 	p, _ := send(t, Pick(q), downs...)
-	v := p.View(80, 20)
+	v := read(p.View(80, 20))
 	fits(t, v, 80, 20)
-	if !strings.Contains(v, "> model-099") {
+	if !strings.Contains(v, "› model-099") {
 		t.Fatalf("the cursor row is hidden:\n%s", v)
 	}
-	lines := strings.Split(v, "\n") // prompt, filter, then the window
+	lines := strings.Split(v, "\n") // prompt, filter, how many above, then the window
 	var n int
-	if _, err := fmt.Sscanf(strings.TrimSpace(lines[3]), "model-%d", &n); err != nil {
-		t.Fatalf("line 3 is not a row (%v):\n%s", err, v)
+	if _, err := fmt.Sscanf(strings.TrimSpace(lines[4]), "model-%d", &n); err != nil {
+		t.Fatalf("line 4 is not a row (%v):\n%s", err, v)
 	}
-	if lines[2] != fmt.Sprintf("── Vendor %d", n/10) {
+	if lines[2] != fmt.Sprintf("↑ %d more", n) || strings.Count(v, " more") != 1 {
+		t.Fatalf("the rows above are not counted:\n%s", v)
+	}
+	if lines[3] != fmt.Sprintf("── Vendor %d", n/10) {
 		t.Fatalf("the window's first row has no heading:\n%s", v)
 	}
 }
@@ -261,5 +264,39 @@ func TestPickMoves(t *testing.T) {
 	_, a = send(t, Pick(hundred("model")), append(downs, keyEnter)...)
 	if a == nil || a.Value != "v:vendor-09/model-099" {
 		t.Fatalf("answer %+v", a)
+	}
+}
+
+// read is a view as the reader reads it: its styles stripped, and the
+// selected row's bar trimmed of its padding.
+func read(v string) string {
+	lines := strings.Split(ansi.Strip(v), "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimRight(l, " ")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// TestPickPages: PgDn and PgUp move ten rows, End and Home to the last and
+// the first, never past either end.
+func TestPickPages(t *testing.T) {
+	for _, c := range []struct {
+		keys []string
+		want string
+	}{
+		{[]string{"pgdown"}, "v:vendor-01/model-010"},
+		{[]string{"pgdown", "pgdown", "pgup"}, "v:vendor-01/model-010"},
+		{[]string{"pgup"}, "v:vendor-00/model-000"},
+		{[]string{"end"}, "v:vendor-09/model-099"},
+		{[]string{"end", "pgdown"}, "v:vendor-09/model-099"},
+		{[]string{"end", "home"}, "v:vendor-00/model-000"},
+	} {
+		var msgs []tea.Msg
+		for _, k := range c.keys {
+			msgs = append(msgs, tea.KeyPressMsg{Code: map[string]rune{"pgdown": tea.KeyPgDown, "pgup": tea.KeyPgUp, "home": tea.KeyHome, "end": tea.KeyEnd}[k]})
+		}
+		if _, a := send(t, Pick(hundred("model")), append(msgs, keyEnter)...); a == nil || a.Value != c.want {
+			t.Errorf("%q: %+v, want %s", c.keys, a, c.want)
+		}
 	}
 }

@@ -55,5 +55,5 @@ func (p *pickMany) View(width, height int) string {
 			return "[x] " + o.Label
 		}
 		return "[ ] " + o.Label
-	}, "↑↓ move · space select · type to filter · enter done")
+	}, "↑↓", "move", "space", "select", "type", "filter", "enter", "done")
 }

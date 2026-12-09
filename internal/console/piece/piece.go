@@ -45,12 +45,13 @@ func leaveOrQuit(q ui.Question, key string) *Answer {
 	return nil
 }
 
-// footer is a piece's key help, without "esc menu" at home.
-func footer(q ui.Question, keys string) string {
-	if q.Step == "" {
-		return keys + " · ctrl+c quit"
+// footer is a piece's keys line: its own keys, then Esc inside a task, and
+// Ctrl-C.
+func footer(q ui.Question, own ...string) string {
+	if q.Step != "" {
+		own = append(own, "esc", "leave")
 	}
-	return keys + " · esc menu · ctrl+c quit"
+	return keys(append(own, "ctrl+c", "quit")...)
 }
 
 // hasControl reports whether s holds a rune below U+0020 (a line break among

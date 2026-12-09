@@ -802,3 +802,16 @@ func TestKeyPlain(t *testing.T) {
 		}
 	}
 }
+
+// TestErrorText: an error of several lines prints each on its own line in
+// the guided front and joined by "; " in the plain one, each line cleaned
+// (G9).
+func TestErrorText(t *testing.T) {
+	err := errors.New("the proxy would refuse this alias:\nalias x: one\x1b[31m\nalias x: two\n")
+	if got := errorText(err, "; "); got != "the proxy would refuse this alias:; alias x: one[31m; alias x: two" {
+		t.Errorf("plain: %q", got)
+	}
+	if got := errorText(err, "\n  "); got != "the proxy would refuse this alias:\n  alias x: one[31m\n  alias x: two" {
+		t.Errorf("guided: %q", got)
+	}
+}

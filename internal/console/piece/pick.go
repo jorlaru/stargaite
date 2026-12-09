@@ -46,10 +46,8 @@ func (p pick) Update(msg tea.Msg) (Piece, *Answer) {
 		if len(ms) > 0 {
 			return p, &Answer{Value: ms[p.cursor].Value}
 		}
-	case "up":
-		p.cursor = max(0, p.cursor-1)
-	case "down":
-		p.cursor = max(0, min(len(ms)-1, p.cursor+1))
+	case "up", "down", "pgup", "pgdown", "home", "end":
+		p.cursor = move(k.String(), p.cursor, len(ms))
 	case "backspace":
 		if r := []rune(p.filter); len(r) > 0 {
 			p.filter, p.cursor = string(r[:len(r)-1]), 0
@@ -62,24 +60,50 @@ func (p pick) Update(msg tea.Msg) (Piece, *Answer) {
 	return p, nil
 }
 
-func (p pick) View(width, height int) string {
-	return p.view(width, height, func(o ui.Option) string { return o.Label }, "↑↓ move · type to filter · enter pick")
+// page is how far PgUp and PgDn move.
+const page = 10
+
+// move is the cursor after key in a list of n rows.
+func move(key string, cursor, n int) int {
+	switch key {
+	case "up":
+		cursor--
+	case "down":
+		cursor++
+	case "pgup":
+		cursor -= page
+	case "pgdown":
+		cursor += page
+	case "home":
+		cursor = 0
+	case "end":
+		cursor = n - 1
+	}
+	return max(0, min(n-1, cursor))
 }
 
-// view draws the prompt, the filter, the window of matches, each as row
-// draws it under its group's heading, and the footer with keys.
-func (p pick) view(width, height int, row func(ui.Option) string, keys string) string {
+func (p pick) View(width, height int) string {
+	return p.view(width, height, func(o ui.Option) string { return o.Label }, "↑↓", "move", "enter", "pick", "type", "filter")
+}
+
+// view draws the prompt, the filter, the window of matches, each as label
+// draws it under its group's heading, with how many more are above and
+// below, and the keys line.
+func (p pick) view(width, height int, label func(ui.Option) string, own ...string) string {
 	f := p.filter
 	if f == "" {
 		f = "type to filter"
 	}
-	lines := []string{p.q.Prompt, "filter: " + ui.OneLine(f)}
+	lines := []string{p.q.Prompt, Dim("filter: ") + ui.OneLine(f)}
 	ms := p.matches()
 	if len(ms) == 0 {
 		lines = append(lines, fmt.Sprintf("nothing matches %q", ui.OneLine(p.filter)))
 	}
-	rows := max(1, height-4) // prompt, filter, "(n more)", footer
+	rows := max(1, height-5) // prompt, filter, "↑ n more", "↓ n more", keys
 	off := p.firstRow(ms, rows)
+	if off > 0 {
+		lines = append(lines, Dim(fmt.Sprintf("↑ %d more", off)))
+	}
 	keep, used, shown := len(lines), 0, 0
 	for i := off; i < len(ms); i++ {
 		n := rowLines(ms, off, i)
@@ -87,19 +111,18 @@ func (p pick) view(width, height int, row func(ui.Option) string, keys string) s
 			break
 		}
 		if n == 2 {
-			lines = append(lines, "── "+ms[i].Group)
+			lines = append(lines, Dim("── "+ms[i].Group))
 		}
-		mark := "  "
 		if i == p.cursor {
-			mark, keep = "> ", len(lines)
+			keep = len(lines)
 		}
-		lines = append(lines, mark+row(ms[i]))
+		lines = append(lines, row(label(ms[i]), i, p.cursor, width))
 		used, shown = used+n, shown+1
 	}
-	if hidden := len(ms) - shown; hidden > 0 {
-		lines = append(lines, fmt.Sprintf("(%d more)", hidden))
+	if hidden := len(ms) - off - shown; hidden > 0 {
+		lines = append(lines, Dim(fmt.Sprintf("↓ %d more", hidden)))
 	}
-	lines = append(lines, footer(p.q, keys))
+	lines = append(lines, footer(p.q, own...))
 	return fit(lines, width, height, keep)
 }
 

@@ -81,7 +81,7 @@ func (t *text) View(width, height int) string {
 		p += " [" + ui.OneLine(t.q.Default) + "]"
 	}
 	in, _ := t.line(width)
-	return fit([]string{p, in, footer(t.q, "enter accept")}, width, height, 1)
+	return fit([]string{p, in, footer(t.q, "enter", "accept")}, width, height, 1)
 }
 
 // Cursor is the insertion point's display column on the input row: row 1,

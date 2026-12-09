@@ -261,7 +261,7 @@ func TestGuidedMakeAliasKept(t *testing.T) {
 	h.enter()
 	h.waitShown("Add a fallback to it?")
 	h.p.Send(key(tea.KeyDown))
-	h.waitShown("> No")
+	h.waitShown("› No")
 	h.enter()
 	if r := ended(t, done, 5*time.Second); r.err != nil || r.res != "alias main exists, toward mock/m; kept: ./setup.sh cli models set main changes it" {
 		t.Fatalf("%+v", r)

@@ -152,9 +152,9 @@ func (h *harness) typeText(s string) {
 func (w *addWorld) toKey(h *harness) {
 	h.waitShown("Which providers do you want to add?")
 	h.typeText("another")
-	h.waitShown("> [ ] another OpenAI")
+	h.waitShown("› [ ] another OpenAI")
 	h.p.Send(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
-	h.waitShown("> [x] another OpenAI")
+	h.waitShown("› [x] another OpenAI")
 	h.p.Send(key(tea.KeyEnter))
 	h.waitShown("a name for the service")
 	h.typeText("acme")

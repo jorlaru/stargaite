@@ -62,10 +62,10 @@ func TestPaidIgnoresPaste(t *testing.T) {
 	c := &clock{t: time.Unix(1000, 0)}
 	p := paidOn(c)
 	c.t = c.t.Add(time.Second)
-	before := p.View(80, 24)
+	before := read(p.View(80, 24))
 	p, a := send(t, p, tea.PasteMsg{Content: "\r"}, tea.PasteMsg{Content: "check\n"})
-	if a != nil || p.View(80, 24) != before {
-		t.Fatalf("a paste changed the paid step: %+v\n%s", a, p.View(80, 24))
+	if a != nil || read(p.View(80, 24)) != before {
+		t.Fatalf("a paste changed the paid step: %+v\n%s", a, read(p.View(80, 24)))
 	}
 }
 
@@ -82,16 +82,33 @@ func TestPaidEscAndCtrlC(t *testing.T) {
 func TestPaidFits(t *testing.T) {
 	c := &clock{t: time.Unix(1000, 0)}
 	p := paidOn(c)
-	v := p.View(80, 24)
-	if v != "3 paid call(s) in all\n> Check it\n  Not now\n↑↓ move · enter pick · esc menu · ctrl+c quit" {
+	v := read(p.View(80, 24))
+	if v != "3 paid call(s) in all\n› Check it\n  Not now\n↑↓ move  enter pick  esc leave  ctrl+c quit" {
 		t.Fatalf("view:\n%s", v)
 	}
 	p, _ = send(t, p, keyDown)
 	for _, size := range [][2]int{{80, 24}, {20, 3}} {
-		v := p.View(size[0], size[1])
+		v := read(p.View(size[0], size[1]))
 		fits(t, v, size[0], size[1])
-		if !strings.Contains(v, "> Not now") {
+		if !strings.Contains(v, "› Not now") {
 			t.Fatalf("at %dx%d the cursor row is hidden:\n%s", size[0], size[1], v)
 		}
+	}
+}
+
+// TestPaidBarAndEnds: the selected order is the bar the whole width; End is
+// Not now and Home is Check it, past the wait.
+func TestPaidBarAndEnds(t *testing.T) {
+	c := &clock{t: time.Unix(1000, 0)}
+	if v := paidOn(c).View(20, 10); !strings.Contains(v, "\n\x1b[1;7;36m› Check it"+strings.Repeat(" ", 10)+"\x1b[m\n  Not now\n") {
+		t.Errorf("view %q", v)
+	}
+	p := paidOn(c)
+	c.t = c.t.Add(EnterWait)
+	if _, a := send(t, p, tea.KeyPressMsg{Code: tea.KeyEnd}, keyEnter); a == nil || a.Value != "not now" {
+		t.Errorf("end: %+v", a)
+	}
+	if _, a := send(t, p, tea.KeyPressMsg{Code: tea.KeyEnd}, tea.KeyPressMsg{Code: tea.KeyHome}, keyEnter); a == nil || a.Value != "check" {
+		t.Errorf("home: %+v", a)
 	}
 }

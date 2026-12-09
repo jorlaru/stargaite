@@ -6,6 +6,7 @@
 package ui
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -54,11 +55,36 @@ type Option struct{ Value, Label, Group string }
 // Step is one row of a task's step table.
 type Step struct{ ID, Title string }
 
-// Bar is the step bar of a question: the titles of the task's steps and the
-// index of the current one, -1 outside a task.
+// Bar is the step bar of a question: the session's task, the titles of its
+// steps and the index of the current one, -1 outside a task.
 type Bar struct {
+	Task    string
 	Titles  []string
 	Current int
+}
+
+// Role is how a front draws a said line (phase-8 design section 5.1).
+type Role int
+
+// The roles of a said line.
+const (
+	RoleActivity Role = iota // what a task says while it works
+	RoleOutput               // what the reader asked for: a result, log lines
+	RoleWarn
+	RoleError
+	RoleGood
+)
+
+// roleFront is a front that draws a said line by its role; a front without
+// ShowAs draws every line alike.
+type roleFront interface {
+	ShowAs(ctx context.Context, role Role, text string) error
+}
+
+// recordFront is a front that keeps an answered question on screen: shown
+// is the answer as the reader knows it (an option's label, "(hidden)").
+type recordFront interface {
+	Record(ctx context.Context, q Question, shown string) error
 }
 
 // Question is what a task asks. ID keys the answer given as a flag; Flag is
@@ -96,6 +122,7 @@ type UI struct {
 	at      map[string]string // inside Stages: the outer step of each inner one; nil in a nested Run
 	stage   int               // inside Stages: the outer step last drawn
 	session *paid.Session     // the run's paid calls; only Paid opens a step on it
+	task    string            // the session's task, named in the bar
 }
 
 // bareUse is the item, and the prompt it asked, that a per-item flag given
@@ -124,6 +151,12 @@ func (u *UI) WithEnv(environ []string) *UI {
 // WithInput sets where a task reads values without a terminal, and returns u.
 func (u *UI) WithInput(in io.Reader) *UI {
 	u.in = in
+	return u
+}
+
+// WithTask names the session's task in every question's bar, and returns u.
+func (u *UI) WithTask(name string) *UI {
+	u.task = name
 	return u
 }
 
@@ -227,6 +260,9 @@ func (u *UI) Secret(ctx context.Context, q Question) (string, error) {
 	if err == nil {
 		err = Storable(q.Prompt, v)
 	}
+	if err == nil && !given {
+		err = u.record(ctx, q, "(hidden)")
+	}
 	if err != nil {
 		return "", err
 	}
@@ -315,21 +351,60 @@ func (u *UI) Paid(ctx context.Context, q Question, calls int) (*paid.Budget, err
 	case err != nil:
 		return nil, err
 	case a == "not now":
-		return nil, nil
+		return nil, u.record(ctx, q, labels[1])
 	case a != "check":
 		return nil, fmt.Errorf("ui: question %s: %s is not one of check, not now", q.ID, a)
+	}
+	if err := u.record(ctx, q, labels[0]); err != nil {
+		return nil, err
 	}
 	return u.session.Open(calls)
 }
 
-// Say prints one line of untrusted text.
+// Say prints one line of untrusted text, as activity.
 func (u *UI) Say(ctx context.Context, line string) error {
-	return u.front.Show(ctx, OneLine(line))
+	return u.show(ctx, RoleActivity, OneLine(line))
 }
 
-// Show prints untrusted text of several lines.
+// SayAs prints one line of untrusted text in role.
+func (u *UI) SayAs(ctx context.Context, role Role, line string) error {
+	return u.show(ctx, role, OneLine(line))
+}
+
+// Show prints untrusted text of several lines, as activity.
 func (u *UI) Show(ctx context.Context, text string) error {
-	return u.front.Show(ctx, MultiLine(text))
+	return u.show(ctx, RoleActivity, MultiLine(text))
+}
+
+// show hands text, already cleaned, to the front in role.
+func (u *UI) show(ctx context.Context, role Role, text string) error {
+	if f, ok := u.front.(roleFront); ok {
+		return f.ShowAs(ctx, role, text)
+	}
+	return u.front.Show(ctx, text)
+}
+
+// record keeps q, answered at the front, on screen with shown, cleaned.
+func (u *UI) record(ctx context.Context, q Question, shown string) error {
+	if f, ok := u.front.(recordFront); ok {
+		return f.Record(ctx, q, cmp.Or(OneLine(shown), "(empty)"))
+	}
+	return nil
+}
+
+// shown is answer a of q as the reader knows it: the labels of the options
+// it names, else a itself.
+func shown(q Question, a string) string {
+	if len(q.Options) == 0 {
+		return a
+	}
+	var labels []string
+	for _, v := range strings.Split(a, ",") {
+		if i := slices.IndexFunc(q.Options, func(o Option) bool { return o.Value == v }); i >= 0 {
+			labels = append(labels, q.Options[i].Label)
+		}
+	}
+	return strings.Join(labels, ", ")
 }
 
 // prepare checks q's step and returns the copy a front gets: prompt,
@@ -337,6 +412,7 @@ func (u *UI) Show(ctx context.Context, text string) error {
 func (u *UI) prepare(q Question) (Question, error) {
 	bar := Bar{Current: -1}
 	if u.inTask {
+		bar.Task = u.task
 		bar.Current = slices.IndexFunc(u.steps, func(s Step) bool { return s.ID == q.Step })
 		for _, s := range u.steps {
 			bar.Titles = append(bar.Titles, s.Title)
@@ -364,7 +440,7 @@ func (u *UI) outerBar(step string) Bar {
 	if u.at != nil {
 		u.stage = slices.IndexFunc(u.outer, func(s Step) bool { return s.ID == u.at[step] })
 	}
-	bar := Bar{Current: u.stage}
+	bar := Bar{Task: u.task, Current: u.stage}
 	for _, s := range u.outer {
 		bar.Titles = append(bar.Titles, s.Title)
 	}
@@ -402,17 +478,16 @@ func (u *UI) ask(ctx context.Context, q Question) (string, error) {
 		if err := isOption(q, a, false); err != nil {
 			return "", fmt.Errorf("ui: question %s: %w", q.ID, err)
 		}
-		if q.Check == nil {
-			return a, nil
+		if q.Check != nil {
+			err = q.Check(a)
 		}
-		err = q.Check(a)
 		if err == nil {
-			return a, nil
+			return a, u.record(ctx, q, shown(q, a))
 		}
 		if asks == maxAsks {
 			return "", err
 		}
-		if err := u.Say(ctx, err.Error()); err != nil {
+		if err := u.SayAs(ctx, RoleError, err.Error()); err != nil {
 			return "", err
 		}
 	}
@@ -472,13 +547,13 @@ func isOption(q Question, a string, fromFlags bool) error {
 	case q.Kind != KindPick && q.Kind != KindConfirm:
 		return nil
 	}
-	values := make([]string, len(q.Options))
+	values, named := make([]string, len(q.Options)), make([]string, len(q.Options))
 	for i, o := range q.Options {
-		values[i] = o.Value
+		values[i], named[i] = o.Value, cmp.Or(o.Value, `""`)
 	}
 	for _, it := range items {
 		if !slices.Contains(values, it) && (!fromFlags || q.Other == "" || it == "") {
-			return fmt.Errorf("%s is not one of %s", it, strings.Join(values, ", "))
+			return fmt.Errorf("%s is not one of %s", it, strings.Join(named, ", "))
 		}
 	}
 	return nil

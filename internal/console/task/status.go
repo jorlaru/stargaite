@@ -50,12 +50,12 @@ func Status(ctx context.Context, u *ui.UI, px *proxy.Proxy, h *host.Host) (strin
 	case !exists && byDefault:
 		return "", ErrNotSetUp
 	case !exists:
-		return "", sayLines(ctx, u, head("", "not installed"), "", "Next", next([]rules.Suggestion{{Command: "./setup.sh install", Words: "the first run"}}))
+		return "", sayLines(ctx, u, ui.RoleActivity, head("", "not installed"), "", "Next", next([]rules.Suggestion{{Command: "./setup.sh install", Words: "the first run"}}))
 	case !runs:
-		return "", sayLines(ctx, u, head("", "stopped"), "", "Next", next([]rules.Suggestion{{Command: "./setup.sh start", Words: "start it"},
+		return "", sayLines(ctx, u, ui.RoleWarn, head("", "stopped"), "", "Next", next([]rules.Suggestion{{Command: "./setup.sh start", Words: "start it"},
 			{Command: "./setup.sh logs", Words: "its last log lines"}}))
 	case h.Ready(ctx) != nil:
-		return "", sayLines(ctx, u, head("", "not ready"), "", "Next", next([]rules.Suggestion{{Command: "./setup.sh logs", Words: "its last log lines"},
+		return "", sayLines(ctx, u, ui.RoleError, head("", "not ready"), "", "Next", next([]rules.Suggestion{{Command: "./setup.sh logs", Words: "its last log lines"},
 			{Command: "./setup.sh restart", Words: "restart it"}}))
 	}
 	var (
@@ -68,7 +68,7 @@ func Status(ctx context.Context, u *ui.UI, px *proxy.Proxy, h *host.Host) (strin
 		if up := rules.Upgrades(rules.Facts{Running: version.Version, Clone: clone}); len(up) > 0 {
 			lines = append(lines, "", "Next", next(up))
 		}
-		_ = sayLines(ctx, u, lines...)
+		_ = sayLines(ctx, u, ui.RoleGood, lines...)
 		return "", err
 	}
 	f := facts(export, validate)
@@ -81,14 +81,23 @@ func Status(ctx context.Context, u *ui.UI, px *proxy.Proxy, h *host.Host) (strin
 	if a := attention(export, validate.Findings); len(a) > 0 {
 		lines = append(append(lines, "", "Needs attention"), a...)
 	}
-	return "", sayLines(ctx, u, append(lines, "", "Next", next(rules.Suggest(f)))...)
+	return "", sayLines(ctx, u, ui.RoleGood, append(lines, "", "Next", next(rules.Suggest(f)))...)
 }
 
-// sayLines says each line; one holding newlines is said line by line.
-func sayLines(ctx context.Context, u *ui.UI, lines ...string) error {
-	for _, l := range lines {
+// sayLines says each line; one holding newlines is said line by line. The
+// first, the head, is in role head, coloured by the state at a terminal; a
+// row of Needs attention is a warning (phase-8 design section 4).
+func sayLines(ctx context.Context, u *ui.UI, head ui.Role, lines ...string) error {
+	for i, l := range lines {
 		for _, one := range strings.Split(l, "\n") {
-			if err := u.Say(ctx, one); err != nil {
+			role := ui.RoleActivity
+			switch {
+			case i == 0:
+				role = head
+			case strings.HasPrefix(one, "  ! "):
+				role = ui.RoleWarn
+			}
+			if err := u.SayAs(ctx, role, one); err != nil {
 				return err
 			}
 		}

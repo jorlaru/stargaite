@@ -696,3 +696,66 @@ func TestStagesRestores(t *testing.T) {
 	wantBar(t, front, 0, 2)
 	wantBar(t, front, 1, 0)
 }
+
+// recordingFront is fakeFront that also takes roles and records answers.
+type recordingFront struct {
+	fakeFront
+	roles   []Role
+	records []string
+}
+
+func (f *recordingFront) ShowAs(ctx context.Context, role Role, text string) error {
+	f.roles = append(f.roles, role)
+	return f.Show(ctx, text)
+}
+
+func (f *recordingFront) Record(_ context.Context, q Question, shown string) error {
+	f.records = append(f.records, q.ID+": "+shown)
+	return nil
+}
+
+// TestRecordsAnswers: an answer typed at the front is kept as the reader
+// knows it (an option's label, a secret hidden, the paid step's order), once
+// it has passed its check; a failed check is said as an error and keeps
+// nothing; an answer from the flags keeps nothing (phase-8 design section
+// 5.1, answers kept).
+func TestRecordsAnswers(t *testing.T) {
+	ctx := context.Background()
+	f := &recordingFront{fakeFront: fakeFront{t: t, answers: []string{"fast"}}}
+	u := New(f, map[string]string{"given": "x"})
+	if _, err := u.Pick(ctx, aliasQuestion()); err != nil {
+		t.Fatal(err)
+	}
+	f.answers = []string{"main,fast"}
+	if _, err := u.PickMany(ctx, aliasQuestion()); err != nil {
+		t.Fatal(err)
+	}
+	f.answers = []string{"sk-typed"}
+	if _, err := u.Secret(ctx, Question{ID: "key", Prompt: "A_KEY"}); err != nil {
+		t.Fatal(err)
+	}
+	f.answers = []string{"bad", "good"}
+	check := func(a string) error {
+		if a == "bad" {
+			return errors.New("not bad")
+		}
+		return nil
+	}
+	if _, err := u.Text(ctx, Question{ID: "name", Check: check}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := u.Text(ctx, Question{ID: "given", Flag: "given"}); err != nil {
+		t.Fatal(err)
+	}
+	f.answers = []string{"not now"}
+	if _, err := u.Paid(ctx, Question{ID: "check"}, 1); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"alias: fast", "alias: main, fast", "key: (hidden)", "name: good", "check: Not now"}
+	if !slices.Equal(f.records, want) {
+		t.Errorf("records %q, want %q", f.records, want)
+	}
+	if !slices.Equal(f.shown, []string{"not bad"}) || !slices.Equal(f.roles, []Role{RoleError}) {
+		t.Errorf("said %q in roles %v", f.shown, f.roles)
+	}
+}

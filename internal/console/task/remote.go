@@ -63,7 +63,7 @@ func OpenToNetwork(ctx context.Context, u *ui.UI, _ *proxy.Proxy, h *host.Host) 
 	}
 	gid := h.TLSGroup()
 	if gid != "" && h.GroupShared(ctx, gid) {
-		say(ctx, u, "warning: group "+gid+", which the container joins to read tls/, has other members, who can read its key too")
+		sayAs(ctx, u, ui.RoleWarn, "warning: group "+gid+", which the container joins to read tls/, has other members, who can read its key too")
 	}
 	say(ctx, u, "tls/ gets the certificate and its key, and from now on the data plane speaks HTTPS only: "+
 		"every client, local ones too, needs https:// and to trust the certificate")
@@ -175,7 +175,7 @@ func askCertificate(ctx context.Context, u *ui.UI, h *host.Host, unnamed bool) (
 			return certificate{}, &ui.UsageError{Msg: "--tls-cert, --tls-key, --tls-name and --tls-ca are for --tls own"}
 		}
 		if unnamed {
-			say(ctx, u, "warning: this host's addresses are unknown here (no hostname -I), "+
+			sayAs(ctx, u, ui.RoleWarn, "warning: this host's addresses are unknown here (no hostname -I), "+
 				"so the certificate names only those given beside 0.0.0.0 in --address")
 		}
 		return certificate{choice: choice, name: "localhost", ca: "cert.pem"}, nil
@@ -263,7 +263,7 @@ func writeRemote(ctx context.Context, u *ui.UI, h *host.Host, o *host.Override, 
 	if err == nil {
 		return nil
 	}
-	say(ctx, u, err.Error())
+	sayAs(ctx, u, ui.RoleError, err.Error())
 	if h.RestoreOverride(o) != nil {
 		return errors.New("tls/ was not written, and compose.override.yaml was not put back: move it away and run this again")
 	}
@@ -279,7 +279,7 @@ func published(ctx context.Context, u *ui.UI, h *host.Host, addrs []string, self
 	}
 	for _, a := range addrs {
 		if err := h.CheckHTTPS(ctx, a); err != nil {
-			say(ctx, u, err.Error())
+			sayAs(ctx, u, ui.RoleError, err.Error())
 			return "", fmt.Errorf("the data plane did not answer over HTTPS on %s:%d", a, p.Port)
 		}
 		say(ctx, u, fmt.Sprintf("https on %s:%d: ready", a, p.Port))
@@ -289,7 +289,7 @@ func published(ctx context.Context, u *ui.UI, h *host.Host, addrs []string, self
 		beyond = "this host"
 	}
 	if beyond != "" {
-		say(ctx, u, fmt.Sprintf("warning: Docker publishes past ufw and firewalld: every machine that reaches %s reaches port %d; "+
+		sayAs(ctx, u, ui.RoleWarn, fmt.Sprintf("warning: Docker publishes past ufw and firewalld: every machine that reaches %s reaches port %d; "+
 			"limit it in your network's firewall or in the DOCKER-USER chain", beyond, p.Port))
 	}
 	if expiry, err := h.CertExpiry(); err == nil {

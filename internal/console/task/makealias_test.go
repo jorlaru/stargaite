@@ -17,6 +17,7 @@ import (
 	"github.com/jorlaru/stargaite/internal/console/proxy"
 	"github.com/jorlaru/stargaite/internal/console/ui"
 	"github.com/jorlaru/stargaite/internal/console/ui/plain"
+	"github.com/jorlaru/stargaite/internal/domain"
 	"github.com/jorlaru/stargaite/tests/mockprovider"
 )
 
@@ -284,13 +285,16 @@ func TestMakeAliasOutputCap(t *testing.T) {
 	}
 }
 
+// TestMakeAliasRefusedBeforeAnything: an effort not in the list is a usage
+// error when it is asked, before anything changes (G7).
 func TestMakeAliasRefusedBeforeAnything(t *testing.T) {
 	w, mock := checkWorld(t)
 	_, out, err := w.makePlain(map[string]string{"provider": "mock", "model": "m", "alias": "x", "effort": "hgih"})
-	if err == nil || !strings.HasPrefix(err.Error(), "the proxy would refuse this alias:\n") {
+	var usage *ui.UsageError
+	if !errors.As(err, &usage) || !strings.HasPrefix(err.Error(), "--effort: hgih is not one of ") {
 		t.Fatalf("err = %v\n%s", err, out)
 	}
-	if got := w.cli(); got[len(got)-1] != "apply --json --dry-run -f -" || len(changing(got)) != 0 || len(mock.Calls()) != 0 {
+	if got := w.cli(); len(changing(got)) != 0 || len(mock.Calls()) != 0 {
 		t.Errorf("CLI calls %q, %d mock calls", got, len(mock.Calls()))
 	}
 }
@@ -502,7 +506,7 @@ func TestMakeAliasEffortRequired(t *testing.T) {
 	if err != nil || res != "Done: alias x toward mock/r." {
 		t.Fatalf("%q, %v\n%s", res, err, s.output())
 	}
-	if !slices.Contains(s.asked, "mock/r always reasons: a default reasoning effort, such as low, medium or high") || len(w.applied()) != 2 ||
+	if !slices.Contains(s.asked, "mock/r always reasons: a default reasoning effort") || len(w.applied()) != 2 ||
 		!slices.Contains(w.cli(), "models add --json --target mock/r --effort low --effort-mode default -- x") {
 		t.Errorf("asked %q, CLI calls %q", s.asked, w.cli())
 	}
@@ -756,5 +760,21 @@ func TestExtendUnlisted(t *testing.T) {
 	})
 	if err == nil || err.Error() != "alias a is not listed" || len(changing(w.cli()[before:])) != 0 {
 		t.Fatalf("err = %v, CLI calls %q", err, w.cli()[before:])
+	}
+}
+
+// TestEffortsMatchTheProxy: the efforts the console lists are the proxy's
+// levels, then provider_default, after "no default" where there may be none
+// (G7).
+func TestEffortsMatchTheProxy(t *testing.T) {
+	var got []string
+	for _, o := range effortOptions(false) {
+		got = append(got, o.Value)
+	}
+	if want := append(slices.Clone(domain.Levels), domain.EffortProviderDefault); !slices.Equal(got, want) {
+		t.Errorf("efforts %q, the proxy's %q", got, want)
+	}
+	if o := effortOptions(true); len(o) != len(got)+1 || o[0] != (ui.Option{Value: "", Label: "no default"}) {
+		t.Errorf("with no default: %+v", o)
 	}
 }

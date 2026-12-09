@@ -11,10 +11,20 @@ import (
 )
 
 // Front writes to standard output and answers from defaults.
-type Front struct{ out io.Writer }
+type Front struct {
+	out    io.Writer
+	colour bool
+}
 
 // New returns the plain front writing to stdout.
 func New(stdout io.Writer) *Front { return &Front{out: stdout} }
+
+// WithColour colours warnings yellow, errors red and good news green when
+// colour is true: at a terminal without NO_COLOR. It returns f.
+func (f *Front) WithColour(colour bool) *Front {
+	f.colour = colour
+	return f
+}
 
 // Asks says the plain front never asks the reader.
 func (f *Front) Asks() bool { return false }
@@ -47,4 +57,13 @@ func (f *Front) Ask(ctx context.Context, q ui.Question) (string, error) {
 func (f *Front) Show(_ context.Context, text string) error {
 	_, err := io.WriteString(f.out, text+"\n")
 	return err
+}
+
+// ShowAs is Show, in role's colour when f colours: the same text otherwise.
+func (f *Front) ShowAs(ctx context.Context, role ui.Role, text string) error {
+	code := map[ui.Role]string{ui.RoleWarn: "33", ui.RoleError: "31", ui.RoleGood: "32"}[role]
+	if !f.colour || code == "" {
+		return f.Show(ctx, text)
+	}
+	return f.Show(ctx, "\x1b["+code+"m"+text+"\x1b[m")
 }

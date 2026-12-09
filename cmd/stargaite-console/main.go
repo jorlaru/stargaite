@@ -182,7 +182,8 @@ func run(args, environ []string, stdin, stdout, stderr *os.File) int {
 	if guided && only.Steps != nil { // the status never asks: it prints, at a terminal too
 		e = guidedSession(root, cancel, px, h, environ, answers, *only, stdin, stdout, stderr)
 	} else {
-		u := ui.New(plain.New(stdout), answers).WithEnv(environ)
+		colour := term.IsTerminal(stdout.Fd()) && !set(environ, "NO_COLOR")
+		u := ui.New(plain.New(stdout).WithColour(colour), answers).WithEnv(environ)
 		if !term.IsTerminal(stdin.Fd()) { // a value typed at a terminal is never read in plain lines: it would echo
 			u = u.WithInput(stdin)
 		}
@@ -275,7 +276,7 @@ func runOne(root context.Context, u *ui.UI, entry task.Entry, px *proxy.Proxy, h
 	case err == nil && res == "":
 		return exitOK, nil
 	case err == nil:
-		if err := u.Say(root, res); err != nil {
+		if err := u.SayAs(root, ui.RoleOutput, res); err != nil {
 			return exitFail, err
 		}
 		return exitOK, nil
@@ -306,7 +307,7 @@ func plainSession(root context.Context, entry task.Entry, u *ui.UI, px *proxy.Pr
 			return exitOK
 		}
 		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "stargaite-console: %s\n", ui.OneLine(err.Error()))
+			_, _ = fmt.Fprintf(stderr, "stargaite-console: %s\n", errorText(err, "; "))
 		}
 		return code
 	}
@@ -334,8 +335,8 @@ func guidedSession(root context.Context, cancel context.CancelFunc, px *proxy.Pr
 	_ = flushInput(int(stdin.Fd())) // keys typed before the console starts open nothing (phase-7 design section 3)
 	opts := append(guided.Options(root, environ), tea.WithInput(stdin), tea.WithOutput(stdout))
 	p := tea.NewProgram(guided.NewModel(version), opts...)
-	front := guided.NewFront(p)
-	u := ui.New(front, answers).WithEnv(environ)
+	front := guided.NewFront(p, environ)
+	u := ui.New(front, answers).WithEnv(environ).WithTask(entry.Label)
 	session := func() int {
 		defer front.Done()
 		code, err := runOne(root, u, entry, px, h)
@@ -357,9 +358,19 @@ func guidedSession(root context.Context, cancel context.CancelFunc, px *proxy.Pr
 	case err != nil && !stopped && !e.panicked: // the terminal could not be set up or read
 		_, _ = fmt.Fprintf(stderr, "stargaite-console: %s\n", ui.OneLine(err.Error()))
 	case e.ended && failure != nil:
-		_, _ = fmt.Fprintf(stderr, "stargaite-console: %s\n", ui.OneLine(failure.Error()))
+		_, _ = fmt.Fprintf(stderr, "stargaite-console: %s\n", errorText(failure, "\n  "))
 	}
 	return e
+}
+
+// errorText is err's text cleaned, its lines joined by sep: one per line in
+// the guided front, "; " in the plain one (G9).
+func errorText(err error, sep string) string {
+	lines := strings.Split(strings.TrimSpace(err.Error()), "\n")
+	for i, l := range lines {
+		lines[i] = ui.OneLine(l)
+	}
+	return strings.Join(lines, sep)
 }
 
 // supervise runs session on its own goroutine and sends its code. A panic

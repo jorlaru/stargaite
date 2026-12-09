@@ -224,7 +224,7 @@ func (r *run) readModels(ctx context.Context, step string, p proxy.Provider) ([]
 	case err != nil:
 		return nil, err
 	case listErr != nil:
-		say(ctx, r.u, listErr.Error()+"; type the model id")
+		sayAs(ctx, r.u, ui.RoleWarn, listErr.Error()+"; type the model id")
 		return nil, nil
 	case status/100 != 2:
 		say(ctx, r.u, fmt.Sprintf("the model list at %s answered %d; type the model id", list.URL(), status))
@@ -358,7 +358,7 @@ func (r *run) check(ctx context.Context, step string, prompt func(k, total int) 
 			return nil
 		})
 	if (errors.Is(err, ui.ErrLeave) || errors.Is(err, ui.ErrQuit)) && failed != nil {
-		say(ctx, r.u, failed.Error())
+		sayAs(ctx, r.u, ui.RoleError, failed.Error())
 	}
 	return err == nil, err
 }
@@ -426,13 +426,13 @@ func (r *run) unadd(ctx context.Context, a aliasPlan, failed error) string {
 		var change proxy.Change
 		refused, err := r.px.CallRefusable(ctx, &change, "targets remove", []string{"--yes"}, t)
 		for _, f := range refused { // a success's findings are the whole configuration's warnings
-			say(ctx, r.u, rules.Plain(f.Code, f.Resource, f.Message))
+			sayAs(ctx, r.u, ui.RoleWarn, rules.Plain(f.Code, f.Resource, f.Message))
 		}
 		switch {
 		case err != nil:
-			say(ctx, r.u, "target "+t+" was not removed: "+err.Error())
+			sayAs(ctx, r.u, ui.RoleError, "target "+t+" was not removed: "+err.Error())
 		case len(refused) > 0:
-			say(ctx, r.u, "the proxy refused to remove target "+t)
+			sayAs(ctx, r.u, ui.RoleWarn, "the proxy refused to remove target "+t)
 		default:
 			removed = append(removed, t)
 			r.made = slices.DeleteFunc(r.made, func(m string) bool { return m == "target "+t+" added" })
@@ -621,8 +621,8 @@ func (r *run) needs(ctx context.Context, step string, a *aliasPlan, findings []p
 	if f, ok := has("effort_required", ""); ok && a.effort == "" {
 		// The finding is the alias's; its message names the target.
 		t, _, _ := strings.Cut(strings.TrimPrefix(f.Message, "target "), " ")
-		e, err := r.u.Text(ctx, ui.Question{ID: "effort", Flag: "effort", Step: step,
-			Prompt: t + " always reasons: a default reasoning effort, such as low, medium or high", Check: nonEmpty})
+		e, err := r.u.Pick(ctx, ui.Question{ID: "effort", Flag: "effort", Step: step,
+			Prompt: t + " always reasons: a default reasoning effort", Options: effortOptions(false)})
 		if err != nil {
 			return nil, false, err
 		}
@@ -630,6 +630,21 @@ func (r *run) needs(ctx context.Context, step string, a *aliasPlan, findings []p
 		asked = true
 	}
 	return prices, asked, nil
+}
+
+// effortOptions is the reasoning efforts an alias takes as its default (G7),
+// after "no default" when none is true: the proxy's levels, then
+// provider_default. The console may not import them
+// (cmd/stargaite-console/imports_test.go); a test keeps the two in step.
+func effortOptions(none bool) []ui.Option {
+	var opts []ui.Option
+	if none {
+		opts = append(opts, ui.Option{Value: "", Label: "no default"})
+	}
+	for _, e := range []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "provider_default"} {
+		opts = append(opts, ui.Option{Value: e, Label: e})
+	}
+	return opts
 }
 
 // askPrices says that a budget reaches target t without prices, then asks
@@ -743,7 +758,7 @@ func (r *run) explain(ctx context.Context, n string) error {
 func (r *run) warn(ctx context.Context, findings []proxy.Finding, checked bool, resources ...string) {
 	for _, f := range findings {
 		if w, ok := rules.Lookup(f.Code); slices.Contains(resources, f.Resource) && (!checked || !ok || w.Held != "check") && w.Held != "status" {
-			say(ctx, r.u, rules.Plain(f.Code, f.Resource, f.Message))
+			sayAs(ctx, r.u, ui.RoleWarn, rules.Plain(f.Code, f.Resource, f.Message))
 		}
 	}
 }

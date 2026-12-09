@@ -31,14 +31,14 @@ func TestTextWideCursor(t *testing.T) {
 	if x, y := cursor(t, p, 80, 24); x != 8 || y != 1 {
 		t.Fatalf("cursor (%d, %d); want (8, 1)", x, y)
 	}
-	if v := p.View(80, 24); !strings.Contains(v, "> 日本語") {
+	if v := read(p.View(80, 24)); !strings.Contains(v, "> 日本語") {
 		t.Fatalf("view:\n%s", v)
 	}
 	// Below three rows fit drops the prompt: the input is row 0.
 	if x, y := cursor(t, p, 80, 2); x != 8 || y != 0 {
 		t.Fatalf("cursor at height 2 (%d, %d); want (8, 0)", x, y)
 	}
-	if v := p.View(80, 2); !strings.HasPrefix(v, "> 日本語") {
+	if v := read(p.View(80, 2)); !strings.HasPrefix(v, "> 日本語") {
 		t.Fatalf("view at height 2:\n%s", v)
 	}
 	_, a := send(t, p, keyEnter)
@@ -71,16 +71,16 @@ func TestTextLeftRight(t *testing.T) {
 func TestTextDefaultShown(t *testing.T) {
 	q := nameQuestion()
 	q.Default, q.HasDefault = "main", true
-	if v := Text(q).View(80, 24); !strings.Contains(v, "Name? [main]") {
+	if v := read(Text(q).View(80, 24)); !strings.Contains(v, "Name? [main]") {
 		t.Fatalf("view:\n%s", v)
 	}
 	q.Default = "a\x1b[2Jb"
-	v := Text(q).View(80, 24)
+	v := read(Text(q).View(80, 24))
 	if !strings.Contains(v, "[a[2Jb]") || strings.Contains(v, "\x1b") {
 		t.Fatalf("default not cleaned: %q", v)
 	}
 	q.Default = "" // an empty default (Enter for none) shows no empty brackets
-	if v := Text(q).View(80, 24); !strings.HasPrefix(v, "Name?\n") || strings.Contains(v, "[]") {
+	if v := read(Text(q).View(80, 24)); !strings.HasPrefix(v, "Name?\n") || strings.Contains(v, "[]") {
 		t.Fatalf("empty default shown: %q", v)
 	}
 }
@@ -104,7 +104,7 @@ func TestTextCtrlVNothing(t *testing.T) {
 
 func TestTextLongValueTruncatesLeft(t *testing.T) {
 	p, _ := send(t, Text(nameQuestion()), typed(strings.Repeat("abcdefghij", 5))...)
-	v := p.View(20, 24)
+	v := read(p.View(20, 24))
 	fits(t, v, 20, 24)
 	line := strings.Split(v, "\n")[1]
 	if !strings.HasPrefix(line, "…") || !strings.HasSuffix(line, "j") {
@@ -118,7 +118,7 @@ func TestTextLongValueTruncatesLeft(t *testing.T) {
 		lefts = append(lefts, keyLeft)
 	}
 	p, _ = send(t, p, lefts...) // the insertion point stays on screen
-	line = strings.Split(p.View(20, 24), "\n")[1]
+	line = strings.Split(read(p.View(20, 24)), "\n")[1]
 	x, _ := cursor(t, p, 20, 24)
 	if x < 1 || x > 19 || !strings.HasPrefix(line, "…") || !strings.HasPrefix(line[len("…"):][x-1:], "fghij") {
 		t.Fatalf("cursor x %d in %q", x, line)
@@ -127,7 +127,7 @@ func TestTextLongValueTruncatesLeft(t *testing.T) {
 	// the line fits and the cursor sits right after the text.
 	p, _ = send(t, Text(nameQuestion()), typed(strings.Repeat("日", 30))...)
 	for width := 20; width <= 23; width++ {
-		line := strings.Split(p.View(width, 24), "\n")[1]
+		line := strings.Split(read(p.View(width, 24)), "\n")[1]
 		x, _ := cursor(t, p, width, 24)
 		if w := ansi.StringWidth(line); w > width-1 || x != w {
 			t.Fatalf("width %d: line %q is %d cells, cursor x %d", width, line, w, x)
@@ -152,8 +152,8 @@ func TestTextEscAndCtrlC(t *testing.T) {
 }
 
 func TestTextFooter(t *testing.T) {
-	v := Text(nameQuestion()).View(80, 24)
-	if !strings.HasSuffix(v, "enter accept · esc menu · ctrl+c quit") || len(strings.Split(v, "\n")) != 3 {
+	v := read(Text(nameQuestion()).View(80, 24))
+	if !strings.HasSuffix(v, "enter accept  esc leave  ctrl+c quit") || len(strings.Split(v, "\n")) != 3 {
 		t.Fatalf("view:\n%s", v)
 	}
 }

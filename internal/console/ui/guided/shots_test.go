@@ -32,11 +32,21 @@ type tap struct {
 	lines []string
 }
 
-func (t *tap) Show(ctx context.Context, text string) error {
+func (t *tap) ShowAs(ctx context.Context, role ui.Role, text string) error {
+	t.add(styled(role, text))
+	return t.Front.ShowAs(ctx, role, text)
+}
+
+func (t *tap) Record(ctx context.Context, q ui.Question, shown string) error {
+	t.add(recorded(q, shown))
+	return t.Front.Record(ctx, q, shown)
+}
+
+// add records text as the reader reads it, its styles stripped.
+func (t *tap) add(text string) {
 	t.mu.Lock()
-	t.lines = append(t.lines, strings.Split(text, "\n")...)
+	t.lines = append(t.lines, strings.Split(ansi.Strip(text), "\n")...)
 	t.mu.Unlock()
-	return t.Front.Show(ctx, text)
 }
 
 func (t *tap) said() []string {
@@ -172,21 +182,21 @@ func TestShotsFirstRun(t *testing.T) {
 			entry = e
 		}
 	}
-	u, px := ui.New(tp, nil), w.proxy()
+	u, px := ui.New(tp, nil).WithTask(entry.Label), w.proxy()
 	done := make(chan runAdd, 1)
 	go func() {
 		res, err := u.Run(h.ctx, entry.Steps, func(ctx context.Context) (string, error) { return entry.Run(ctx, u, px, w.h) })
 		if err == nil {
-			err = u.Say(h.ctx, res)
+			err = u.SayAs(h.ctx, ui.RoleOutput, res)
 		}
 		done <- runAdd{res, err}
 	}()
 
 	h.waitShown("Which providers do you want to add?")
 	h.typeText("another")
-	h.waitShown("> [ ] another OpenAI- or Anthropic-compatible service")
+	h.waitShown("› [ ] another OpenAI- or Anthropic-compatible service")
 	h.p.Send(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
-	h.waitShown("> [x] another OpenAI")
+	h.waitShown("› [x] another OpenAI")
 	h.enter()
 	h.waitShown("a name for the service")
 	h.choose("acme")
@@ -201,7 +211,7 @@ func TestShotsFirstRun(t *testing.T) {
 	h.enter()
 	h.waitShown("continue?")
 	h.p.Send(key(tea.KeyUp))
-	h.waitShown("> Yes")
+	h.waitShown("› Yes")
 	h.enter()
 	h.waitShown("a name for the alias your clients call [main]")
 	h.enter()
@@ -213,7 +223,7 @@ func TestShotsFirstRun(t *testing.T) {
 	h.enter()
 	h.waitShown("a default reasoning effort")
 	h.enter()
-	shot(t, "paid-check", from(t, at(h.waitShown("1 paid call(s) in all").Content), "check acme/"))
+	shot(t, "paid-check", from(t, at(h.waitShown("1 paid call(s) in all").Content), "│ check acme/"))
 	afterWait(time.Now())
 	h.enter()
 	h.waitShown("Which aliases may it call?")
@@ -225,7 +235,7 @@ func TestShotsFirstRun(t *testing.T) {
 	h.waitReveal()
 	afterWait(time.Now())
 	h.enter()
-	h.waitShown("> Try it")
+	h.waitShown("› Try it")
 	afterWait(time.Now())
 	h.enter()
 	if r := ended(t, done, 10*time.Second); r.err != nil {

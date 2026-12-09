@@ -147,8 +147,13 @@ func statusWorld(t *testing.T) (*world, string) {
 
 // status runs Status with the plain front and answers.
 func status(h *host.Host, runner proxy.Runner, answers map[string]string) (string, error) {
+	return statusIn(false, h, runner, answers)
+}
+
+// statusIn is status, in colour as at a terminal when colour is true.
+func statusIn(colour bool, h *host.Host, runner proxy.Runner, answers map[string]string) (string, error) {
 	var out bytes.Buffer
-	res, err := Status(context.Background(), ui.New(plain.New(&out), answers), proxy.New(runner), h)
+	res, err := Status(context.Background(), ui.New(plain.New(&out).WithColour(colour), answers), proxy.New(runner), h)
 	if res != "" {
 		return "result " + res, errors.New("a result")
 	}
@@ -228,6 +233,11 @@ func TestStatusStoppedNotReady(t *testing.T) {
 		"  ./setup.sh start  start it\n  ./setup.sh logs   its last log lines\n" {
 		t.Fatalf("stopped: %v, calls %q\n%q", err, calls, out)
 	}
+	// At a terminal the head is coloured by the state: stopped yellow.
+	if out, _ := statusIn(true, psClone(t, "printf ''"), cannedRunner(t, nil, &calls), nil); !strings.HasPrefix(out, "\x1b[33mStargAIte · stopped · ") ||
+		strings.Count(out, "\x1b[") != 2 {
+		t.Errorf("stopped in colour: %q", out)
+	}
 	h := psClone(t, "echo c0ffee")
 	p := closedPort(t)
 	writeFile(t, filepath.Join(h.Dir, ".env"), "STARGAITE_PORT="+p+"\n", 0o600)
@@ -236,6 +246,9 @@ func TestStatusStoppedNotReady(t *testing.T) {
 	if err != nil || len(calls) != 0 || !strings.HasPrefix(out, "StargAIte · not ready · http://127.0.0.1:"+p+"/v1 · console dev\n") ||
 		!strings.Contains(out, "  ./setup.sh restart  restart it\n") {
 		t.Fatalf("not ready: %v, calls %q\n%s", err, calls, out)
+	}
+	if out, _ := statusIn(true, h, cannedRunner(t, nil, &calls), map[string]string{"default": "yes"}); !strings.HasPrefix(out, "\x1b[31mStargAIte · not ready · ") {
+		t.Errorf("not ready in colour: %q", out)
 	}
 }
 
@@ -278,6 +291,12 @@ func TestStatusAttention(t *testing.T) {
 	}
 	if len(calls) != 3 {
 		t.Errorf("CLI calls %q", calls)
+	}
+	// At a terminal: running green, each "!" row yellow, the commands as they are.
+	out, _ = statusIn(true, w.h, w.runner, nil)
+	if !strings.HasPrefix(out, "\x1b[32mStargAIte v1 · running · ") ||
+		!strings.Contains(out, "\n\x1b[33m  ! target p/m is not checked yet (3 paid call(s))\x1b[m\n      ./setup.sh cli targets verify p/m --max-output-tokens 64\n") {
+		t.Errorf("in colour:\n%q", out)
 	}
 }
 

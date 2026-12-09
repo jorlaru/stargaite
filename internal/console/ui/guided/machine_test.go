@@ -83,7 +83,7 @@ func TestGuidedSeeLogs(t *testing.T) {
 	w, _, _, dir := machine(t, true)
 	done := w.run(h, "See logs", nil)
 	f := h.waitShown("following the logs…")
-	if !strings.Contains(f.Content, "esc stop · ctrl+c quit") {
+	if !strings.Contains(f.Content, "esc stop  ctrl+c quit") {
 		t.Fatalf("follow frame:\n%s", f.Content)
 	}
 	h.waitOutput("a followed line")
@@ -136,7 +136,7 @@ func TestGuidedBackUpOrRestore(t *testing.T) {
 	h.waitShown("Back up or restore?")
 	h.choose("restore")
 	f := h.waitShown("Which copy?")
-	if !strings.Contains(f.Content, "> "+filepath.Base(m[1])+" · "+m[2]+" bytes · ") {
+	if !strings.Contains(f.Content, "› "+filepath.Base(m[1])+" · "+m[2]+" bytes · ") {
 		t.Errorf("the copy pick:\n%s", f.Content)
 	}
 	h.enter()
@@ -246,7 +246,7 @@ func TestGuidedOpenToNetwork(t *testing.T) {
 	h.choose("self-signed")
 	h.waitOutput("writing compose.override.yaml with the lines above, and the container is then recreated to read it")
 	confirmed := h.said()
-	if at := strings.Index(confirmed, "\n  addresses=127.0.0.1 127.0.0.2\n"); at < 0 || at > strings.Index(confirmed, "writing compose.override.yaml with the lines above") {
+	if at := strings.Index(confirmed, "\n│   addresses=127.0.0.1 127.0.0.2\n"); at < 0 || at > strings.Index(confirmed, "writing compose.override.yaml with the lines above") {
 		t.Errorf("the changed keys are not said before the confirm:\n%s", confirmed)
 	}
 	h.yes("● files and override")
@@ -259,7 +259,9 @@ func TestGuidedOpenToNetwork(t *testing.T) {
 	h.ended()
 	h.fits()
 	said := h.said()
-	if !strings.Contains(said, "https on 127.0.0.2:"+port+": ready\n") || strings.Contains(said, "a self-signed one, made here") ||
+	// The pick is kept as its answer alone: the option not picked is never said.
+	if !strings.Contains(said, "https on 127.0.0.2:"+port+": ready\n") ||
+		!strings.Contains(said, "✓ the certificate: own (yours, with its key) or self-signed (made here) a self-signed one, made here\n") ||
 		strings.Contains(said, "your certificate and its key") {
 		t.Errorf("said:\n%s", said)
 	}
@@ -423,7 +425,7 @@ func TestGuidedUpgrade(t *testing.T) {
 	h := start(t)
 	done := runTask(h, "Upgrade", w.proxy(), w.h, nil)
 	f := h.waitShown("continue?")
-	if !strings.Contains(f.Content, "> No") {
+	if !strings.Contains(f.Content, "› No") {
 		t.Errorf("confirm frame:\n%s", f.Content)
 	}
 	h.enter()
@@ -435,7 +437,7 @@ func TestGuidedUpgrade(t *testing.T) {
 	h.ended()
 	h.fits()
 	lines := strings.Split(h.said(), "\n")
-	if !slices.Contains(lines, "26 new commit(s) on origin/main:") || slices.ContainsFunc(lines, func(l string) bool { return strings.HasSuffix(l, " change 05") }) {
+	if !slices.Contains(lines, "│ 26 new commit(s) on origin/main:") || slices.ContainsFunc(lines, func(l string) bool { return strings.HasSuffix(l, " change 05") }) {
 		t.Errorf("said:\n%s", h.said())
 	}
 	for i := 6; i <= 25; i++ {
@@ -492,6 +494,6 @@ func (h *harness) yes(s string) {
 		return strings.Contains(v.Content, "continue?") && strings.Contains(v.Content, s)
 	})
 	h.p.Send(key(tea.KeyUp))
-	h.waitFrame(func(v tea.View) bool { return strings.Contains(v.Content, "> Yes") && strings.Contains(v.Content, s) })
+	h.waitFrame(func(v tea.View) bool { return strings.Contains(v.Content, "› Yes") && strings.Contains(v.Content, s) })
 	h.enter()
 }

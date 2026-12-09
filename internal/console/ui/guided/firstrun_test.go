@@ -89,9 +89,9 @@ func TestGuidedFirstRun(t *testing.T) {
 		}
 	}
 	h.typeText("another") // the pick is windowed: its last option is shown once filtered
-	h.waitShown("> [ ] another OpenAI- or Anthropic-compatible service")
+	h.waitShown("› [ ] another OpenAI- or Anthropic-compatible service")
 	h.p.Send(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
-	h.waitShown("> [x] another OpenAI")
+	h.waitShown("› [x] another OpenAI")
 	h.enter()
 	h.waitShown("a name for the service")
 	h.choose("acme")
@@ -106,7 +106,7 @@ func TestGuidedFirstRun(t *testing.T) {
 	h.enter()
 	h.waitShown("continue?")
 	h.p.Send(key(tea.KeyUp))
-	h.waitShown("> Yes")
+	h.waitShown("› Yes")
 	h.enter()
 
 	h.waitShown("a name for the alias your clients call [main]")
@@ -139,7 +139,7 @@ func TestGuidedFirstRun(t *testing.T) {
 	secret := h.waitReveal()
 	afterWait(time.Now())
 	h.enter()
-	h.waitShown("> Try it")
+	h.waitShown("› Try it")
 	afterWait(time.Now())
 	h.enter()
 	if r := ended(t, done, 10*time.Second); r.err != nil || r.res != "Done: key my-app, which may call main." {

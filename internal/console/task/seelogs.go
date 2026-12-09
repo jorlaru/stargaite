@@ -30,7 +30,7 @@ func SeeLogs(ctx context.Context, u *ui.UI, _ *proxy.Proxy, h *host.Host) (strin
 		return "", errNoContainer
 	}
 	if err := u.Work(ctx, ui.Question{ID: "tail", Step: "logs", Prompt: "reading the last log lines"}, func(ctx context.Context) error {
-		_, err := h.SeeLogs(ctx, sayer(ctx, u), false)
+		_, err := h.SeeLogs(ctx, func(line string) { sayAs(ctx, u, ui.RoleOutput, line) }, false)
 		return err
 	}); err != nil {
 		return "", err
@@ -41,7 +41,7 @@ func SeeLogs(ctx context.Context, u *ui.UI, _ *proxy.Proxy, h *host.Host) (strin
 	var timedOut bool
 	err = u.Work(ctx, ui.Question{ID: "follow", Step: "logs", Prompt: "following the logs"}, func(ctx context.Context) error {
 		var err error
-		timedOut, err = h.SeeLogs(ctx, sayer(ctx, u), true)
+		timedOut, err = h.SeeLogs(ctx, func(line string) { sayAs(ctx, u, ui.RoleOutput, line) }, true)
 		return err
 	})
 	switch {

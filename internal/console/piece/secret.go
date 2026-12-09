@@ -68,9 +68,9 @@ func trimBreak(v string) string {
 }
 
 func (s *secret) View(width, height int) string {
-	lines := []string{s.q.Prompt, "typed hidden: nothing is shown; type or paste it, then enter"}
+	lines := []string{s.q.Prompt, Dim("typed hidden: nothing is shown; type or paste it, then enter")}
 	if s.reason != "" {
-		lines = append(lines, s.reason)
+		lines = append(lines, Red(s.reason))
 	}
-	return fit(append(lines, footer(s.q, "enter done")), width, height, 1)
+	return fit(append(lines, footer(s.q, "enter", "done")), width, height, 1)
 }

@@ -7,15 +7,23 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/colorprofile"
 
+	"github.com/jorlaru/stargaite/internal/console/piece"
+
 	"github.com/jorlaru/stargaite/internal/console/ui"
 )
 
 // Front is the session goroutine's side of the bridge: a ui.Front that
 // sends each question to the program and waits for its answer.
-type Front struct{ p *tea.Program }
+type Front struct {
+	p       *tea.Program
+	profile colorprofile.Profile // of what it prints above the frame
+}
 
-// NewFront returns the bridge to p, which runs a Model.
-func NewFront(p *tea.Program) *Front { return &Front{p: p} }
+// NewFront returns the bridge to p, which runs a Model with the options of
+// environ.
+func NewFront(p *tea.Program, environ []string) *Front {
+	return &Front{p: p, profile: profile(Allowed(environ))}
+}
 
 // Ask shows q and waits for its answer, or for ctx to end. After the
 // program has exited, Send delivers nothing, so the wait on ctx is what
@@ -32,11 +40,55 @@ func (f *Front) Ask(ctx context.Context, q ui.Question) (string, error) {
 	}
 }
 
-// Show prints text, already cleaned, above the frame, and returns once it
-// is printed, so the lines of a session keep their order.
+// Show prints text, already cleaned, above the frame as activity.
 func (f *Front) Show(ctx context.Context, text string) error {
+	return f.ShowAs(ctx, ui.RoleActivity, text)
+}
+
+// ShowAs prints text, already cleaned, above the frame in role (phase-8
+// design section 5.1): what the reader asked for as it is, the rest behind a
+// gutter, activity dim, warnings yellow, errors red.
+func (f *Front) ShowAs(ctx context.Context, role ui.Role, text string) error {
+	return f.print(ctx, styled(role, text))
+}
+
+// styled is text drawn in role.
+func styled(role ui.Role, text string) string {
+	if role == ui.RoleOutput {
+		return text
+	}
+	paint := map[ui.Role]func(string) string{ui.RoleWarn: piece.Yellow, ui.RoleError: piece.Red, ui.RoleGood: piece.Green}[role]
+	if paint == nil {
+		paint = piece.Dim
+	}
+	lines := strings.Split(text, "\n")
+	for i, l := range lines {
+		lines[i] = paint("│ " + l)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// Record keeps an answered question above the frame.
+func (f *Front) Record(ctx context.Context, q ui.Question, shown string) error {
+	return f.print(ctx, recorded(q, shown))
+}
+
+// recorded is the line that keeps q answered: ✓, its prompt dim, and
+// shown, already cleaned.
+func recorded(q ui.Question, shown string) string {
+	return piece.Green("✓") + " " + piece.Dim(q.Prompt) + " " + shown
+}
+
+// print prints text above the frame, and returns once it is printed, so the
+// lines of a session keep their order. Bubble Tea writes such a line as it
+// is, past the colour profile it draws frames in (cursed_renderer.go,
+// insertAbove), so print applies the profile itself: no colour under
+// NO_COLOR.
+func (f *Front) print(ctx context.Context, text string) error {
+	var b strings.Builder
+	_, _ = (&colorprofile.Writer{Forward: &b, Profile: f.profile}).Write([]byte(text))
 	done := make(chan struct{})
-	f.p.Send(sayMsg{text: text, done: done})
+	f.p.Send(sayMsg{text: b.String(), done: done})
 	select {
 	case <-done:
 		return nil

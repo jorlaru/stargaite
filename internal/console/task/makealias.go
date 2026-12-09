@@ -59,8 +59,8 @@ func (r *run) makeAlias(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	effort, err := r.u.Text(ctx, ui.Question{ID: "effort", Flag: "effort", Step: "settings",
-		Prompt: "a default reasoning effort, such as low, medium or high; empty for none", HasDefault: true})
+	effort, err := r.u.Pick(ctx, ui.Question{ID: "effort", Flag: "effort", Step: "settings",
+		Prompt: "a default reasoning effort", Options: effortOptions(true), HasDefault: true})
 	if err != nil {
 		return "", err
 	}

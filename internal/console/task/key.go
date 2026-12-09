@@ -148,8 +148,8 @@ func (r *run) try(ctx context.Context, b *paid.Budget, n int, secret, alias stri
 	case got.Status/100 != 2:
 		return fmt.Errorf("the test call answered %d", got.Status)
 	}
-	say(ctx, r.u, "answer: "+got.Content)
-	say(ctx, r.u, fmt.Sprintf("finish_reason: %s, %.3f s, from %s", cmp.Or(got.FinishReason, "-"), got.Took.Seconds(), cmp.Or(got.Target, "-")))
+	sayAs(ctx, r.u, ui.RoleOutput, "answer: "+got.Content)
+	sayAs(ctx, r.u, ui.RoleOutput, fmt.Sprintf("finish_reason: %s, %.3f s, from %s", cmp.Or(got.FinishReason, "-"), got.Took.Seconds(), cmp.Or(got.Target, "-")))
 	return nil
 }
 
@@ -174,8 +174,8 @@ func (r *run) example(ctx context.Context, alias string) error {
 	if p.CA != "" {
 		ca = "--cacert tls/" + p.CA + " "
 	}
-	say(ctx, r.u, "Point an OpenAI-compatible client at base URL "+p.BaseURL+", with model "+alias+" and this key, such as:")
-	say(ctx, r.u, "  curl "+ca+p.BaseURL+`/chat/completions -H "Authorization: Bearer $STARGAITE_KEY" -H "Content-Type: application/json" -d '{"model":"`+
+	sayAs(ctx, r.u, ui.RoleOutput, "Point an OpenAI-compatible client at base URL "+p.BaseURL+", with model "+alias+" and this key, such as:")
+	sayAs(ctx, r.u, ui.RoleOutput, "  curl "+ca+p.BaseURL+`/chat/completions -H "Authorization: Bearer $STARGAITE_KEY" -H "Content-Type: application/json" -d '{"model":"`+
 		alias+`","max_tokens":256,"messages":[{"role":"user","content":"Hello"}]}'`)
 	return nil
 }

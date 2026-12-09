@@ -34,10 +34,17 @@ func (r recorder) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return r, cmd
 }
 
+// View records the frame as the reader reads it, its styles stripped and
+// the selected row's padding trimmed; TestStyles checks them.
 func (r recorder) View() tea.View {
 	v := r.inner.View()
+	read, lines := v, strings.Split(ansi.Strip(v.Content), "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimRight(l, " ") // the selected row's bar
+	}
+	read.Content = strings.Join(lines, "\n")
 	r.mu.Lock()
-	*r.frames = append(*r.frames, v)
+	*r.frames = append(*r.frames, read)
 	r.mu.Unlock()
 	select {
 	case r.seen <- struct{}{}:
@@ -99,7 +106,7 @@ func start(t *testing.T) *harness {
 		tea.WithEnvironment([]string{"TERM=xterm-256color"}),
 		tea.WithColorProfile(colorprofile.ASCII),
 	)
-	h.front = NewFront(h.p)
+	h.front = NewFront(h.p, []string{"NO_COLOR=1"}) // as the program's ASCII profile
 	go func() {
 		m, err := h.p.Run()
 		h.run <- runResult{m, err}
@@ -226,11 +233,11 @@ func TestStepBarFrames(t *testing.T) {
 
 func TestStepBarNarrow(t *testing.T) {
 	titles := []string{"machine", "provider", "model", "fallbacks", "check", "alias", "key", "first answer"}
-	s := stepBar(ui.Bar{Titles: titles, Current: 6}, 80)
+	s := ansi.Strip(stepBar(ui.Bar{Titles: titles, Current: 6}, 80))
 	if ansi.StringWidth(s) > 80 || !strings.Contains(s, "● key") || !strings.HasPrefix(s, "✓ → ✓") {
 		t.Fatalf("bar %q (%d cells)", s, ansi.StringWidth(s))
 	}
-	if s := stepBar(ui.Bar{Titles: titles, Current: 6}, 20); ansi.StringWidth(s) > 20 || !strings.HasSuffix(s, "…") {
+	if s := ansi.Strip(stepBar(ui.Bar{Titles: titles, Current: 6}, 20)); ansi.StringWidth(s) > 20 || !strings.HasSuffix(s, "…") {
 		t.Fatalf("bar at 20: %q", s)
 	}
 }
@@ -575,7 +582,7 @@ func TestModelPanicRestores(t *testing.T) {
 			t.Fatalf("no first frame: %q", out.String())
 		}
 	}
-	go func() { _, _ = NewFront(p).Ask(ctx, homeQuestion()) }()
+	go func() { _, _ = NewFront(p, nil).Ask(ctx, homeQuestion()) }()
 	if err := <-ran; !errors.Is(err, tea.ErrProgramPanic) {
 		t.Fatalf("run: %v; want ErrProgramPanic", err)
 	}
@@ -706,7 +713,7 @@ func TestGuidedPaid(t *testing.T) {
 		Options: []ui.Option{{Value: "check", Label: "Check it"}, {Value: "not now", Label: "Not now"}},
 		Bar:     ui.Bar{Titles: []string{"check"}}}
 	got := h.asked(q)
-	h.waitShown("> Check it")
+	h.waitShown("› Check it")
 	h.p.Send(key(tea.KeyEnter))
 	time.Sleep(450 * time.Millisecond)
 	select {
@@ -783,7 +790,7 @@ func TestGuidedWorkEsc(t *testing.T) {
 		return ctx.Err()
 	})
 	f := h.waitShown("restarting…")
-	if !strings.Contains(f.Content, "● recreate") || !strings.Contains(f.Content, "esc stop · ctrl+c quit") {
+	if !strings.Contains(f.Content, "● recreate") || !strings.Contains(f.Content, "esc stop  ctrl+c quit") {
 		t.Fatalf("work frame:\n%s", f.Content)
 	}
 	h.p.Send(key(tea.KeyEscape))
@@ -839,7 +846,7 @@ func TestGuidedPickManyFrame(t *testing.T) {
 		h.p.Send(key(tea.KeyDown))
 	}
 	h.p.Send(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
-	h.waitShown("> [x] provider-18")
+	h.waitShown("› [x] provider-18")
 	h.p.Send(key(tea.KeyEnter))
 	if r := answer(t, got); r.err != nil || r.text != "provider-18" {
 		t.Fatalf("answer %+v", r)

@@ -70,7 +70,7 @@ func FirstRun(ctx context.Context, u *ui.UI, px *proxy.Proxy, h *host.Host) (str
 	var res string
 	for i, s := range run {
 		if i > 0 {
-			say(ctx, u, res)
+			sayAs(ctx, u, ui.RoleOutput, res)
 		}
 		if s.name == "alias" && !u.Asks() && !u.Given(ui.Question{ID: "model"}) {
 			// as phase 6, even when the alias exists: no key is made on a missing answer

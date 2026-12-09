@@ -29,18 +29,19 @@ func (c confirm) Update(msg tea.Msg) (Piece, *Answer) {
 			return c, &Answer{Value: "yes"}
 		}
 		return c, &Answer{Value: "no"}
-	case "up":
+	case "up", "home":
 		c.yes = true
-	case "down":
+	case "down", "end":
 		c.yes = false
 	}
 	return c, nil
 }
 
 func (c confirm) View(width, height int) string {
-	yes, no, keep := "> Yes", "  No", 1
+	cursor := 0
 	if !c.yes {
-		yes, no, keep = "  Yes", "> No", 2
+		cursor = 1
 	}
-	return fit([]string{c.q.Prompt, yes, no, footer(c.q, "↑↓ move · enter pick")}, width, height, keep)
+	return fit([]string{c.q.Prompt, row("Yes", 0, cursor, width), row("No", 1, cursor, width), footer(c.q, "↑↓", "move", "enter", "pick")},
+		width, height, 1+cursor)
 }

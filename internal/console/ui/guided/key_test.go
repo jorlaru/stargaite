@@ -102,7 +102,7 @@ func toTry(t *testing.T, h *harness) (string, time.Time) {
 	secret := h.waitReveal()
 	afterWait(time.Now())
 	h.enter()
-	h.waitShown("> Try it")
+	h.waitShown("› Try it")
 	return secret, time.Now()
 }
 
@@ -159,7 +159,7 @@ func TestGuidedGiveKey(t *testing.T) {
 	}
 	afterWait(shown)
 	h.enter()
-	f := h.waitShown("> Try it")
+	f := h.waitShown("› Try it")
 	paid := time.Now()
 	if !strings.Contains(f.Content, "try it: up to 1 paid call(s)") {
 		t.Fatalf("paid frame:\n%s", f.Content)
@@ -212,10 +212,10 @@ func TestGuidedGiveKeyDoubleEnter(t *testing.T) {
 	afterWait(time.Now())
 	h.enter()
 	h.enter()
-	h.waitShown("> Try it")
+	h.waitShown("› Try it")
 	time.Sleep(600 * time.Millisecond)
 	noCalls(t, w)
-	if !strings.Contains(h.lastFrame(), "> Try it") {
+	if !strings.Contains(h.lastFrame(), "› Try it") {
 		t.Fatalf("the paid step was answered:\n%s", h.lastFrame())
 	}
 	h.p.Send(key(tea.KeyEscape))

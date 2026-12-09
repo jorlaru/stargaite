@@ -26,9 +26,9 @@ func hidden(t *testing.T, view string) {
 
 func TestSecretNeverDrawn(t *testing.T) {
 	p := Secret(secretQuestion())
-	v := p.View(80, 20)
+	v := read(p.View(80, 20))
 	if !strings.Contains(v, "ACME_API_KEY\ntyped hidden: nothing is shown; type or paste it, then enter\n") ||
-		!strings.HasSuffix(v, "enter done · esc menu · ctrl+c quit") {
+		!strings.HasSuffix(v, "enter done  esc leave  ctrl+c quit") {
 		t.Fatalf("view:\n%s", v)
 	}
 	var a *Answer
@@ -36,8 +36,8 @@ func TestSecretNeverDrawn(t *testing.T) {
 		if p, a = p.Update(m); a != nil {
 			t.Fatalf("answered %+v before enter", *a)
 		}
-		hidden(t, p.View(80, 20))
-		if got := p.View(80, 20); got != v {
+		hidden(t, read(p.View(80, 20)))
+		if got := read(p.View(80, 20)); got != v {
 			t.Fatalf("the view changed with the value:\n%s", got)
 		}
 	}
@@ -55,10 +55,10 @@ func TestSecretBackspace(t *testing.T) {
 
 func TestSecretRefusesTrailingBackslash(t *testing.T) {
 	p, a := send(t, Secret(secretQuestion()), tea.PasteMsg{Content: "$ #\\"}, keyEnter)
-	if a != nil || !strings.Contains(p.View(80, 20), ".env cannot hold it") {
-		t.Fatalf("answer %+v, view:\n%s", a, p.View(80, 20))
+	if a != nil || !strings.Contains(read(p.View(80, 20)), ".env cannot hold it") {
+		t.Fatalf("answer %+v, view:\n%s", a, read(p.View(80, 20)))
 	}
-	if _, a = send(t, p, keyEnter); a != nil || !strings.Contains(p.View(80, 20), "ACME_API_KEY is empty") {
+	if _, a = send(t, p, keyEnter); a != nil || !strings.Contains(read(p.View(80, 20)), "ACME_API_KEY is empty") {
 		t.Fatalf("the refused value was kept: %+v", a)
 	}
 }
@@ -69,7 +69,7 @@ func TestSecretPasteTrailingNewline(t *testing.T) {
 		if a != nil {
 			t.Fatalf("%q: answered before enter: %+v", paste, *a)
 		}
-		hidden(t, p.View(80, 20))
+		hidden(t, read(p.View(80, 20)))
 		if _, a = send(t, p, keyEnter); a == nil || a.Err != nil || a.Value != "sk-x" {
 			t.Fatalf("%q: answer %+v; want sk-x", paste, a)
 		}
@@ -79,21 +79,21 @@ func TestSecretPasteTrailingNewline(t *testing.T) {
 func TestSecretRefusesMultiline(t *testing.T) {
 	for _, paste := range []string{"a\nb", "a\n\n", "a\x1bb", "a\u009bb", "a\x7fb"} {
 		p, a := send(t, Secret(secretQuestion()), tea.PasteMsg{Content: paste})
-		if a != nil || !strings.Contains(p.View(80, 20), "a pasted value with a line break or a control character is refused") {
-			t.Fatalf("%q: answer %+v, view:\n%s", paste, a, p.View(80, 20))
+		if a != nil || !strings.Contains(read(p.View(80, 20)), "a pasted value with a line break or a control character is refused") {
+			t.Fatalf("%q: answer %+v, view:\n%s", paste, a, read(p.View(80, 20)))
 		}
-		if _, a = send(t, p, keyEnter); a != nil || !strings.Contains(p.View(80, 20), "ACME_API_KEY is empty") {
-			t.Fatalf("%q: the refused paste was kept: %+v\n%s", paste, a, p.View(80, 20))
+		if _, a = send(t, p, keyEnter); a != nil || !strings.Contains(read(p.View(80, 20)), "ACME_API_KEY is empty") {
+			t.Fatalf("%q: the refused paste was kept: %+v\n%s", paste, a, read(p.View(80, 20)))
 		}
 	}
 }
 
 func TestSecretRefusesQuote(t *testing.T) {
 	p, a := send(t, Secret(secretQuestion()), append(typed("it's"), keyEnter)...)
-	if a != nil || !strings.Contains(p.View(80, 20), ".env cannot hold it") {
-		t.Fatalf("answer %+v, view:\n%s", a, p.View(80, 20))
+	if a != nil || !strings.Contains(read(p.View(80, 20)), ".env cannot hold it") {
+		t.Fatalf("answer %+v, view:\n%s", a, read(p.View(80, 20)))
 	}
-	hidden(t, p.View(80, 20))
+	hidden(t, read(p.View(80, 20)))
 }
 
 func TestSecretCtrlV(t *testing.T) {

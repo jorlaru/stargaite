@@ -99,3 +99,26 @@ func TestPlainWorkWaits(t *testing.T) {
 		t.Fatal("no return after cancel")
 	}
 }
+
+// TestPlainColour: at a terminal without NO_COLOR, warnings are yellow,
+// errors red and good news green; activity and output stay as they are;
+// without colour every line is the same text.
+func TestPlainColour(t *testing.T) {
+	ctx := context.Background()
+	for _, colour := range []bool{true, false} {
+		var out bytes.Buffer
+		f := New(&out).WithColour(colour)
+		for _, r := range []ui.Role{ui.RoleActivity, ui.RoleOutput, ui.RoleWarn, ui.RoleError, ui.RoleGood} {
+			if err := f.ShowAs(ctx, r, "x"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want := "x\nx\n\x1b[33mx\x1b[m\n\x1b[31mx\x1b[m\n\x1b[32mx\x1b[m\n"
+		if !colour {
+			want = "x\nx\nx\nx\nx\n"
+		}
+		if out.String() != want {
+			t.Errorf("colour %v: %q, want %q", colour, out.String(), want)
+		}
+	}
+}

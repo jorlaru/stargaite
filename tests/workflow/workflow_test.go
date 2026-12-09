@@ -1,7 +1,9 @@
 // Package workflow checks the hosted workflows as files, with no network
-// (docs/design/phase-8.md section 7): every action pinned by commit hash, the
-// release started only by a tag, and write permissions only in its release
-// job. make check also runs actionlint over them.
+// (docs/design/phase-8.md sections 7 and 8): every action pinned by commit
+// hash, the release started only by a tag, write permissions only in its
+// release job, and the live check of the presets started only by hand, each
+// key in one step of a job in the environment live. make check also runs
+// actionlint over them.
 package workflow
 
 import (
@@ -33,8 +35,14 @@ type workflow struct {
 		Timeout     int               `yaml:"timeout-minutes"`
 		Environment string            `yaml:"environment"`
 		Permissions map[string]string `yaml:"permissions"`
-		Steps       []struct {
-			Run string `yaml:"run"`
+		Container   struct {
+			Image string `yaml:"image"`
+		} `yaml:"container"`
+		Steps []struct {
+			Uses string            `yaml:"uses"`
+			With map[string]any    `yaml:"with"`
+			Run  string            `yaml:"run"`
+			Env  map[string]string `yaml:"env"`
 		} `yaml:"steps"`
 	} `yaml:"jobs"`
 }
@@ -179,5 +187,87 @@ func TestCIWorkflow(t *testing.T) {
 		if slices.Contains(slices.Collect(maps.Values(job.Permissions)), "write") {
 			t.Errorf("job %s may write", name)
 		}
+	}
+}
+
+// TestLivePresetsWorkflow: live-presets.yml starts only by hand and never
+// runs twice at once; it has no permission at the top and each job reads its
+// contents and no more, in the Go image of the Makefile, for at most 10
+// minutes. Its one secret is the key of the job's preset, in the environment
+// of one step, in a job in the environment live, whose one command is the
+// check; no run: script holds an expression, the input reaches the plan
+// through its environment only and is read nowhere else, the preset jobs are
+// the plan's matrix and nothing more, run only when it holds a preset, and
+// cancellable; each checkout keeps no credential, and nothing retries or
+// runs the dry flow of the tests.
+func TestLivePresetsWorkflow(t *testing.T) {
+	data, w := load(t, "live-presets.yml")
+	if _, ok := w.On["workflow_dispatch"]; !ok || len(w.On) != 1 {
+		t.Errorf("on: %v, want workflow_dispatch only", w.On)
+	}
+	if p, ok := w.Permissions.(map[string]any); !ok || len(p) != 0 {
+		t.Errorf("top-level permissions %v, want {}", w.Permissions)
+	}
+	makefile, err := os.ReadFile(filepath.Join("..", "..", "Makefile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	image := regexp.MustCompile(`(?m)^GO_IMAGE +:= (\S+)$`).FindSubmatch(makefile)
+	text := string(data)
+	for _, want := range []string{
+		"concurrency:\n  group: live-presets\n  cancel-in-progress: true\n",
+		"  workflow_dispatch:\n    inputs:\n      presets:\n",
+		"PRESETS: ${{ inputs.presets }}\n",
+		"    if: needs.plan.outputs.count != '0'\n",
+		"      matrix:\n        include: ${{ fromJSON(needs.plan.outputs.matrix) }}\n    steps:\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("live-presets.yml lacks %q", want)
+		}
+	}
+	for _, banned := range []string{"retry", "continue-on-error", "-dry", "schedule", "pull_request", "always()", "cancelled()"} {
+		if strings.Contains(text, banned) {
+			t.Errorf("live-presets.yml holds %q", banned)
+		}
+	}
+	// The declaration and its one reference: inputs.x, inputs['x'] and
+	// github.event.inputs all count.
+	if strings.Count(text, "inputs") != 2 {
+		t.Errorf("an input is read other than through the environment of the plan")
+	}
+	loop := regexp.MustCompile(`\|\||\buntil\b|\bwhile\b|\bfor\b`)
+	keys, checkouts := 0, 0
+	for name, job := range w.Jobs {
+		if job.Timeout < 1 || job.Timeout > 10 || !maps.Equal(job.Permissions, map[string]string{"contents": "read"}) ||
+			image == nil || job.Container.Image != string(image[1]) {
+			t.Errorf("job %s: timeout %d, permissions %v, image %q", name, job.Timeout, job.Permissions, job.Container.Image)
+		}
+		for _, s := range job.Steps {
+			if strings.Contains(s.Run, "${{") || strings.Contains(s.Run, "secrets") {
+				t.Errorf("job %s: an expression in a run: script: %q", name, s.Run)
+			}
+			if loop.MatchString(s.Run) {
+				t.Errorf("job %s: a retry or a loop in a run: script: %q", name, s.Run)
+			}
+			if s.Uses != "" {
+				checkouts++
+				if !strings.HasPrefix(s.Uses, "actions/checkout@") || s.With["persist-credentials"] != false {
+					t.Errorf("job %s: %s with %v, want a checkout with persist-credentials: false", name, s.Uses, s.With)
+				}
+			}
+			for k, v := range s.Env {
+				if !strings.Contains(v, "secrets") {
+					continue
+				}
+				keys++
+				if k != "LIVE_KEY" || v != "${{ secrets[format('STARGAITE_LIVE_{0}_KEY', matrix.env)] }}" || job.Environment != "live" ||
+					s.Run != `"$RUNNER_TEMP/live" preset -stargaite "$RUNNER_TEMP/stargaite" -contract "$RUNNER_TEMP/contract.test"` {
+					t.Errorf("job %s: secret %s=%s in environment %q, for %q", name, k, v, job.Environment, s.Run)
+				}
+			}
+		}
+	}
+	if keys != 1 || strings.Count(text, "secrets") != 1 || checkouts != 2 {
+		t.Errorf("%d steps hold a key, the file names secrets %d times, %d steps use an action; want 1, 1 and 2", keys, strings.Count(text, "secrets"), checkouts)
 	}
 }

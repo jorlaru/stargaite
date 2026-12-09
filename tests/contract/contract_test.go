@@ -23,6 +23,9 @@
 //	                             cost_report: { path: usage.cost, usd_per_unit: 1 }";
 //	                             protocol, base_url, api_key_env and billing
 //	                             (pay_per_use) are the test's
+//	STARGAITE_CONTRACT_MAX_OUTPUT_TOKENS  the output cap of the usage requests
+//	                             (TestUsage), such as 16 for a cheap run;
+//	                             unset, they keep their own
 package contract
 
 import (
@@ -39,6 +42,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -311,6 +315,20 @@ func TestUsage(t *testing.T) {
 	if anthropic {
 		path, auth = "/v1/messages", "X-Api-Key"
 		ask = `{"model":"live","max_tokens":64,"messages":[{"role":"user","content":"Say hi."}]`
+	}
+	// The cap, when set, replaces the Messages request's own and is the
+	// client's max_tokens of a chat completion, which the proxy sends under
+	// the target's output_cap_param.
+	if capped := os.Getenv("STARGAITE_CONTRACT_MAX_OUTPUT_TOKENS"); capped != "" {
+		n, err := strconv.ParseInt(capped, 10, 64)
+		if err != nil || n < 1 {
+			t.Fatalf("STARGAITE_CONTRACT_MAX_OUTPUT_TOKENS %q is not a positive integer", capped)
+		}
+		if anthropic {
+			ask = strings.Replace(ask, `"max_tokens":64`, `"max_tokens":`+strconv.FormatInt(n, 10), 1)
+		} else {
+			ask += `,"max_tokens":` + strconv.FormatInt(n, 10)
+		}
 	}
 	token := p.token
 	if !anthropic {

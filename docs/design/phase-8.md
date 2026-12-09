@@ -243,27 +243,40 @@ them, `rules/rules.go:30`, `addproviders.go:452`, `alias.go:745`), renamed to me
 ## 8. Presets checked live
 
 A workflow, `live-presets.yml`, started **only by hand** (`workflow_dispatch`), never on a schedule, a push or a pull
-request, in the repository environment `live`, which the owner protects with a required reviewer.
+request, in the repository environment `live`, which the owner creates before the first run and protects with a
+required reviewer and deployments from `main` only.
 
-- **Input**: which presets (default: every preset with a secret).
+- **Input**: which presets (default: every preset that is not local; one without its secret is skipped). A `plan`
+  job, with no secret, checks the names against the catalog and gives one job per preset, all at once, each in the
+  environment `live` and holding only its own key, in the environment of the one step that calls: GitHub looks a
+  secret up by a computed name (`secrets[format('STARGAITE_LIVE_{0}_KEY', matrix.env)]`) only inside an expression,
+  so a matrix keeps every other key out of the job's processes. The flow is `tests/live`, a Go program the workflow
+  builds, so its tests run it against the mock provider.
 - **Per preset** with a secret `STARGAITE_LIVE_<PRESET>_KEY` and a variable `STARGAITE_LIVE_<PRESET>_MODEL` (that
   provider's cheapest chat model):
   1. `stargaite serve --data-dir <tmp>` with an empty store and the key in the preset's `api_key_env`; the CLI reads
-     the admin key it bootstraps through `STARGAITE_DATA_DIR` (`cmd/stargaite/serve.go:192-199`, `cli.go:375`).
+     the admin key it bootstraps through `STARGAITE_DATA_DIR` (`cmd/stargaite/serve.go:192-199`,
+     `internal/cli/cli.go:375`).
   2. `providers add <p> --preset <p>`, `targets add <p>/<model> --kind chat` with no reasoning levels declared, so
      `targets verify <p>/<model> --max-output-tokens 16` makes **one** call (`internal/domain/verify.go:41`).
-  3. `tests/contract -run TestUsage`, which builds its own proxy in process (`tests/contract/contract_test.go:70-147`),
+  3. `tests/contract -run TestUsage`, which builds its own proxy in process (`tests/contract/contract_test.go:74-151`),
      with its `STARGAITE_CONTRACT_*` variables derived from `providers presets --json` (base URL, protocol, provider
-     block): **two** calls (`:305-388`). `tests/contract` gains one variable, `STARGAITE_CONTRACT_MAX_OUTPUT_TOKENS`,
-     sent as the output cap of its usage requests, so they stop at 16 tokens like the verify.
-- **Bounded by construction**: three calls per preset, so the workflow states `3 × <presets selected>` calls in its
-  summary before the first one and refuses more than 18 presets (54 calls). `timeout-minutes: 10` per preset and 30
-  for the run, `concurrency` with `cancel-in-progress`, no retry. The real ceiling is each provider's key, which the
-  owner creates with a spending limit where the provider offers one.
-- **Skipped, never failed**: a preset without its secret; one whose preset has no fixed base URL (`dashscope`) unless
-  `STARGAITE_LIVE_<PRESET>_BASE_URL` is set; local ones (`ollama`, `tei`), always.
-- **The result** is a table in the run's summary: preset, model, verify, usage, `passed`, `failed` or `skipped: why`.
-  It changes nothing in the repository: removing an `untested` mark stays a commit the owner approves, citing the run.
+     block, and the target's `output_cap_param`): **two** calls (`:309-404`). `tests/contract` gains one variable,
+     `STARGAITE_CONTRACT_MAX_OUTPUT_TOKENS`, sent as the output cap of its usage requests, so they stop at 16 tokens
+     like the verify. It runs only when the verify passed.
+- **Bounded by construction**: three calls per preset. The plan states at most `3 × <presets selected>` calls in
+  the run's summary before any job that calls starts, and refuses more than 18 presets, counted as given and again
+  once the default is taken (54 calls); each preset job states its three calls before its first.
+  `timeout-minutes: 10` for the plan and for each preset job, which start together once approved, so a run takes
+  about 20 minutes of running at most, the wait for the approval aside (GitHub has no settable timeout for a whole run, and a run waits up to 30 days for its approval);
+  `concurrency` with `cancel-in-progress`, no retry. The real ceiling is each provider's key, which the owner creates
+  with a spending limit where the provider offers one.
+- **Skipped, never failed**: a preset without its secret or its model; one whose preset has no fixed base URL
+  (`dashscope`) unless `STARGAITE_LIVE_<PRESET>_BASE_URL` is set; local ones (`ollama`, `tei`), always.
+- **The result** is a table in the run's summary, a row from each preset job: preset, model, verify, usage, `passed`,
+  `failed` or `skipped: why`. The log and the summary are public: of a failed call the flow prints the status and
+  the error's type and code, never the provider's message. It changes nothing in the repository: removing an
+  `untested` mark stays a commit the owner approves, citing the run.
 - Announced in `docs/development.md` with its calls; the owner decides when to run it.
 
 ## 9. Speed
@@ -323,7 +336,7 @@ The owner's decisions of 2026-12-09, for C69:
 | C67 | §5.1: styles, header, answers kept, selection, keys line, activity, effort pick, G9 | Frame tests in colour and under `NO_COLOR`; one test per style role; §9 no worse |
 | C68 | §5.2: recorded answers, `ErrBack`, replay per stage, writes last, the read allowlist | The tests of §13 pass; going back shown live on CT 134 |
 | C69 | §7: release workflow, verify docs, README; `setup.sh` from a release | A release run on a `-rc` tag, its signatures checked with `cosign verify` |
-| C70 | §8: the live workflow, the contract's output cap, docs | A run with no secrets (all `skipped`), then one the owner starts, with its calls stated first |
+| C70 | §8: the live workflow, the contract's output cap, docs | `live` created first, with its reviewer and `main` only; a run with no secrets that stops at "Waiting for review", then all `skipped`; then one the owner starts, with its calls stated first |
 | C71 | `docs/changes.md`, README screens, the owner's run of the whole on CT 134 | The owner's run |
 
 ## 13. Testing
@@ -341,7 +354,7 @@ The owner's decisions of 2026-12-09, for C69:
   the write never runs again (counted on the fake proxy and host); "Check it" ends going back before its call; a
   secret is never printed by a replay; Esc never crosses into an ended stage of the first run.
 - The live workflow: with no secrets every preset is `skipped`; the call count stated before the first call equals
-  the calls made (counted on the mock provider in a dry job).
+  the calls made (counted on the mock provider by the tests of `tests/live`, in `make ci`).
 - Live on CT 134 in tmux, with screen captures looked at (the owner's rule): the status, the first run with going
   back twice, `NO_COLOR=1`, `cli`, `secret`. No paid call is needed for these; one that is wanted is announced with
   its calls and cost first.

@@ -39,6 +39,26 @@ STARGAITE_CONTRACT_BASE_URL=https://api.x.ai/v1 STARGAITE_CONTRACT_API_KEY=... S
   go test -count=1 -v ./tests/contract
 ```
 
+`live-presets.yml` runs those usage cases against each preset's live provider, only when the owner starts it by hand
+(Actions, Run workflow); it costs tokens. Its `plan` job, with no secret, checks the presets named (by default every
+preset that is not local), refuses more than 18 and states the calls first: three per preset, so at most 54. Then
+one job per preset, in the environment `live`, starts `serve` on an empty data directory, adds the provider from its
+preset and a chat target, runs one `targets verify` and, when it passes, `tests/contract -run TestUsage` (two calls),
+each call capped at 16 output tokens; nothing runs twice. A preset without its key or model, `dashscope` without a
+base URL, and the local `ollama` and `tei` are skipped. Each job writes its row (preset, model, verify, usage, result)
+to the run's summary. To set it up, the owner creates the environment `live` before the first run, even one with no
+secret, since GitHub creates a missing environment with no protection: with a required reviewer, and its deployment
+branches and tags set to selected, `main` only, since a run can be started on any ref and one approval would give
+the keys to that ref's code. The first run must stop at "Waiting for review". Then, in `live`, for each preset to
+check, with `<PRESET>` its name in capitals such as `OPENROUTER`: the secret `STARGAITE_LIVE_<PRESET>_KEY`, a key
+created with a spending limit where the provider offers one; the variable `STARGAITE_LIVE_<PRESET>_MODEL`, that
+provider's cheapest chat model; and, if needed, the variable `STARGAITE_LIVE_<PRESET>_BASE_URL`. A run waits up to
+30 days for its approval: reject or cancel one that is no longer wanted. The repository is public, so each run's log
+and summary are too: of a failed call `tests/live` prints the status and the error's code, never the provider's
+message; still, read a failed run's log and delete it if needed. The flow is `tests/live`, whose tests run it
+against the mock provider in `make ci`. The run changes nothing in the repository: removing a preset's `untested`
+mark stays a commit the owner approves, citing the run.
+
 `tests/langfuse` sends the proxy's spans, with the `langfuse` preset, to a self-hosted Langfuse (v4.80.0, started with
 its own `docker compose`; use a disposable project) and reads them back through its public API: each trace readable,
 filtered by key, alias and target, the cost of each `pay_per_use` trace equal to its records. It runs only when
@@ -83,8 +103,8 @@ fixes or documents what fails:
 4. `make fuzz` (`FUZZTIME=60s` by default); a finding is committed as a seed with its fix.
 5. `make bench`, then a review of [docs/benchmark.md](benchmark.md): the figures, the host and the commit
    updated, and every miss listed as an accepted deviation with its figure, reason and date (AC-52).
-6. `tests/contract` with its `STARGAITE_CONTRACT_*` variables (see [Development](#development)) against each preset
-   whose `untested` mark is to go, and the live-safe parts against each of the first ten presets of
+6. `tests/contract` with its `STARGAITE_CONTRACT_*` variables (see [Development](#development)), or a run of
+   `live-presets.yml`, against each preset whose `untested` mark is to go, and the live-safe parts against each of the first ten presets of
    `./stargaite providers presets`, with the preset notes checked against each provider's current documentation
    (AC-53).
 7. `tests/langfuse` with its variables, before a release that changes the span schema or the exporter (AC-30).

@@ -1,0 +1,77 @@
+name: live-presets
+
+# The presets checked against their live providers, only when the owner starts
+# it by hand (docs/design/phase-8.md section 8, docs/development.md): three
+# calls a preset, each capped at 16 output tokens, at most 18 presets, and
+# nothing runs twice. It changes nothing in the repository.
+on:
+  workflow_dispatch:
+    inputs:
+      presets:
+        description: 'Presets, separated by spaces (default: every preset that is not local)'
+        type: string
+        required: false
+        default: ''
+
+permissions: {}
+
+concurrency:
+  group: live-presets
+  cancel-in-progress: true
+
+jobs:
+  # No secret: the presets checked against the catalog, the calls stated
+  # before any job that calls, more than 18 refused.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    container:
+      image: golang:1.27.4-trixie@sha256:b54b2639de8c1bfe538ec5ffc45f29b1932235ac5f6d63c059853646677112d9
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: plan
+        env:
+          PRESETS: ${{ inputs.presets }}
+        run: go run -buildvcs=false ./tests/live plan
+
+  # One job a preset, all at once, so each job holds its own key only, in the
+  # one step that calls. The environment live holds them until the owner
+  # approves.
+  preset:
+    needs: plan
+    if: needs.plan.outputs.count != '0'
+    name: ${{ matrix.preset }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: live
+    permissions:
+      contents: read
+    container:
+      image: golang:1.27.4-trixie@sha256:b54b2639de8c1bfe538ec5ffc45f29b1932235ac5f6d63c059853646677112d9
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: build, with no key in the environment
+        run: |
+          go build -buildvcs=false -o "$RUNNER_TEMP/stargaite" ./cmd/stargaite
+          go build -buildvcs=false -o "$RUNNER_TEMP/live" ./tests/live
+          go test -c -buildvcs=false -o "$RUNNER_TEMP/contract.test" ./tests/contract
+      - name: check
+        env:
+          LIVE_PRESET: ${{ matrix.preset }}
+          LIVE_KEY: ${{ secrets[format('STARGAITE_LIVE_{0}_KEY', matrix.env)] }}
+          LIVE_MODEL: ${{ vars[format('STARGAITE_LIVE_{0}_MODEL', matrix.env)] }}
+          LIVE_BASE_URL: ${{ vars[format('STARGAITE_LIVE_{0}_BASE_URL', matrix.env)] }}
+        run: '"$RUNNER_TEMP/live" preset -stargaite "$RUNNER_TEMP/stargaite" -contract "$RUNNER_TEMP/contract.test"'

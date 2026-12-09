@@ -730,7 +730,7 @@ func TestUpgradeEscDuringStart(t *testing.T) {
 	t.Setenv("UP_DO", "/bin/sleep 1")
 	s := pressAt("start", ui.ErrLeave)
 	res, err := w.run(ui.New(s, nil))
-	if !errors.Is(err, ErrReexec) || !strings.HasPrefix(res, "upgraded: ") || strings.Count(readFile(w.log), "cli validate --json\n") != 2 {
+	if err != nil || !strings.HasPrefix(res, "upgraded: ") || strings.Count(readFile(w.log), "cli validate --json\n") != 2 {
 		t.Fatalf("res %q, err %v\n%s", res, err, s.output())
 	}
 	w = upgradeWorld(t, 1)
@@ -819,15 +819,15 @@ func TestRebuildFailures(t *testing.T) {
 	}
 }
 
-// TestUpgradeReexec: at a terminal, the new console is exported once the
-// upgrade succeeded, and the session restarts on it; an export that fails
-// ends the session; a failed check exports nothing.
-func TestUpgradeReexec(t *testing.T) {
+// TestUpgradeExportsConsole: at a terminal, the new console is exported once
+// the upgrade succeeded; an export that fails ends the session; a failed
+// check exports nothing.
+func TestUpgradeExportsConsole(t *testing.T) {
 	w := upgradeWorld(t, 1)
 	nv := w.newVersion()
 	res, err := w.run(ui.New(&scripted{answers: map[string][]string{"yes": {"yes"}}}, nil))
 	got := w.changing()
-	if !errors.Is(err, ErrReexec) || !strings.HasPrefix(res, "upgraded: ") ||
+	if err != nil || !strings.HasPrefix(res, "upgraded: ") ||
 		got[len(got)-1] != "docker build --quiet --build-arg VERSION --target console --output type=local,dest=bin ." ||
 		!strings.HasSuffix(readFile(w.log), "VERSION="+nv+"\n") {
 		t.Fatalf("res %q, err %v, log %q", res, err, got)
@@ -835,7 +835,7 @@ func TestUpgradeReexec(t *testing.T) {
 	w = upgradeWorld(t, 1)
 	t.Setenv("EXPORT_DO", "exit 1")
 	_, err = w.run(ui.New(&scripted{answers: map[string][]string{"yes": {"yes"}}}, nil))
-	if !errors.Is(err, ErrEnd) || errors.Is(err, ErrReexec) || err.Error() != "the new version runs, but the new console was not exported "+
+	if !errors.Is(err, ErrEnd) || err.Error() != "the new version runs, but the new console was not exported "+
 		"(docker build of the console failed or was interrupted); ./setup.sh exports and starts it" {
 		t.Fatalf("export fails: err %v", err)
 	}
@@ -843,7 +843,7 @@ func TestUpgradeReexec(t *testing.T) {
 	w.refuseAfter = true
 	t.Setenv("EXPORT_DO", "")
 	_, err = w.run(ui.New(&scripted{answers: map[string][]string{"yes": {"yes"}}}, nil))
-	if err == nil || errors.Is(err, ErrReexec) || errors.Is(err, ErrEnd) || strings.Contains(readFile(w.log), "docker build ") {
+	if err == nil || errors.Is(err, ErrEnd) || strings.Contains(readFile(w.log), "docker build ") {
 		t.Fatalf("failed check: err %v", err)
 	}
 }

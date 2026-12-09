@@ -68,17 +68,15 @@ func TestMain(m *testing.M) {
 // readiness checks.
 func closedPort() string { return "1" }
 
-// replies are what the fake docker answers for the seven reads, in the
-// shapes the CLI prints (RR section 1).
+// replies are what the fake docker answers for the status's three reads,
+// and alias's two, in the shapes the CLI prints (RR section 1).
 const replies = `case "$*" in
 "compose ps -q") echo c0ffee ;;
-"compose exec -T stargaite /stargaite version --json") echo '{"version":"v1.2.3"}' ;;
 "compose exec -T stargaite /stargaite providers list --json") echo '{"providers":[{"name":"acme","credential":"resolved"}]}' ;;
 "compose exec -T stargaite /stargaite models list --json") echo '{"models":[{"name":"main","targets":["acme/a"]}]}' ;;
-"compose exec -T stargaite /stargaite targets list --json") echo '{"targets":[{"id":"acme/a"}]}' ;;
-"compose exec -T stargaite /stargaite keys list --json") echo '{"keys":[]}' ;;
-"compose exec -T stargaite /stargaite settings show --json") echo '{"timeouts":{}}' ;;
-"compose exec -T stargaite /stargaite telemetry status --json") echo '{"telemetry":{"otlp_endpoint":""},"unresolved":[]}' ;;
+"compose exec -T stargaite /stargaite version --json") echo '{"version":"v1.2.3"}' ;;
+"compose exec -T stargaite /stargaite export --json") echo '{"version":1,"providers":{"acme":{"api_key_env":"ACME_API_KEY"}},"targets":{"acme/a":{"kind":"chat"}},"models":{"main":{"targets":["acme/a"]}},"keys":{}}' ;;
+"compose exec -T stargaite /stargaite validate --json") echo '{"findings":[]}' ;;
 *) exit 9 ;;
 esac
 `
@@ -140,7 +138,7 @@ func TestVersionFirst(t *testing.T) {
 func TestUsage(t *testing.T) {
 	env, log := fake(t, replies)
 	out, _, code := runConsole(t, console, env, "help")
-	if code != 0 || !strings.HasPrefix(out, "usage: stargaite-console [install | provider | alias | key | budget | telemetry | remote | status | logs | stop | start | restart | backup | restore | uninstall | upgrade | help] [flags] [--version]\n") {
+	if code != 0 || !strings.HasPrefix(out, "usage: stargaite-console [install | provider | alias | key | status | cli | secret | remote | logs | stop | start | restart | backup | restore | uninstall | upgrade | help] [flags] [--version]\n") {
 		t.Fatalf("help: exit %d\n%s", code, out)
 	}
 	for _, c := range []struct {
@@ -163,8 +161,8 @@ func TestUsage(t *testing.T) {
 
 func TestUsageText(t *testing.T) {
 	out, _, _ := runConsole(t, console, nil, "--help")
-	want := "usage: stargaite-console [install | provider | alias | key | budget | telemetry | remote | status | logs | stop | start | restart | backup | restore | uninstall | upgrade | help] [flags] [--version]\n" +
-		"At a terminal with no subcommand: the guided console.\n" +
+	want := "usage: stargaite-console [install | provider | alias | key | status | cli | secret | remote | logs | stop | start | restart | backup | restore | uninstall | upgrade | help] [flags] [--version]\n" +
+		"At a terminal with no subcommand: the status, or the first run while nothing is set up.\n" +
 		"  install   the first run: this machine, then a provider, an alias with its fallbacks and a key, each kept when it\n" +
 		"            exists, ending with one test call; at a terminal it starts at the first missing step\n" +
 		"            --port <n> (4000), and the flags of provider, alias and key\n" +
@@ -174,7 +172,7 @@ func TestUsageText(t *testing.T) {
 		"            --base-url <url>   --protocol <openai|anthropic>   --api-key-env <VAR|none>\n" +
 		"            --key-env <VAR> or <name=VAR,…>   names the variable that holds a key\n" +
 		"            --replace   --allow-private-network   --yes\n" +
-		"  alias     an alias toward a provider's model, kept when it exists; with --fallback it gets fallbacks\n" +
+		"  alias     an alias toward a provider's model; on an alias that exists it adds fallbacks (at a terminal, picked)\n" +
 		"            --alias <name> (main)   --provider <name>   --model <id>   --fallback <provider/model,…>\n" +
 		"            --effort <level>   --max-output-tokens <n>   --input-price <usd>   --output-price <usd>   --reverify\n" +
 		"            and, when --provider is not added yet, provider's flags\n" +
@@ -182,12 +180,11 @@ func TestUsageText(t *testing.T) {
 		"  key       a client key for one or more aliases, shown once, then one test call through the first\n" +
 		"            --alias <a,b> (main)   --key-name <name> (my-app)   --rpm-limit <n> (60)\n" +
 		"            the test call is announced first: up to one paid call per target of that alias, capped at 256 output tokens, never retried\n" +
-		"  budget    a spending cap on the instance, an alias or a key; the prices the proxy says it needs are asked first\n" +
-		"            --on <instance|alias:<name>|key:<name>>   --limit-usd <usd>   --reset <daily|monthly|never> (monthly)\n" +
-		"            --input-price <usd>   --output-price <usd>   --yes replaces a cap   --reverify checks again what a price cleared\n" +
-		"  telemetry traces to Langfuse or any OTLP endpoint, replacing what was set whole, then one test span (free)\n" +
-		"            --backend <langfuse|otlp|off>   --endpoint <url>   --langfuse-public-env <VAR>   --langfuse-secret-env <VAR>\n" +
-		"            --header-name <name>   --key-env <VAR>   --replace   --allow-private-network   --yes\n" +
+		"  status    what exists, what needs attention with the command for each, and what to do next; nothing paid\n" +
+		"            --check first says whether the clone's upstream has an upgrade (one git fetch)\n" +
+		"  cli       the proxy's admin CLI in the container, its arguments unchanged: cli --help lists its commands\n" +
+		"  secret    <VAR>… writes variables in .env, each typed hidden, or one line each of standard input without a\n" +
+		"            terminal, then recreates the container once   --unset removes them\n" +
 		"  remote    publish the data plane beyond loopback, always with TLS: your certificate or a self-signed one; run again, it renews it\n" +
 		"            --address <a,b>   --tls <own|self-signed>   --tls-cert <file>   --tls-key <file>   --tls-name <name>   --tls-ca <file>   --yes\n" +
 		"  logs      the container's last 100 log lines; at a terminal it then follows them until Esc, an hour at most\n" +
@@ -200,9 +197,8 @@ func TestUsageText(t *testing.T) {
 		"            and tls/ are kept, and the commands that remove them printed   --yes\n" +
 		"  upgrade   fast-forward this clone to its upstream and rebuild, keeping the previous image and taking a backup just before the new version starts, then checking it; it prints the way back\n" +
 		"            --rebuild rebuilds this clone's version, without fetching   --legacy-backup <file>   --yes\n" +
-		"  status    what exists: providers, aliases, targets without an alias, keys, budgets, telemetry and both versions; --check first says whether the clone's upstream has an upgrade (one git fetch)\n" +
-		"For what has no flag here (reorder an alias, see what it sends, change a provider or a key, see usage and cost, check everything):\n" +
-		"the guided console, or the stargaite command: docker compose exec -T stargaite /stargaite help\n"
+		"Everything else (change or remove a provider, an alias or a key, budgets, traces, usage and cost) is the admin\n" +
+		"CLI: cli --help, and docs/reference.md, \"From the console to the CLI\".\n"
 	if out != want {
 		t.Fatalf("usage:\n%q\nwant:\n%q", out, want)
 	}
@@ -279,63 +275,6 @@ func TestRunOneEnd(t *testing.T) {
 	}
 }
 
-// TestRunOneReexec: a task that restarts the console succeeds with its
-// result said; one that ends the session with an error fails with it.
-func TestRunOneReexec(t *testing.T) {
-	var out bytes.Buffer
-	e := task.Entry{Label: "Upgrade", Run: func(context.Context, *ui.UI, *proxy.Proxy, *host.Host) (string, error) {
-		return "upgraded: x", task.ErrReexec
-	}}
-	if code, err := runOne(context.Background(), ui.New(plain.New(&out), nil), e, nil, nil); code != exitOK || err != nil || out.String() != "upgraded: x\n" {
-		t.Fatalf("reexec: exit %d, err %v, output %q", code, err, out.String())
-	}
-	out.Reset()
-	boom := task.Entry{Label: "Upgrade", Run: func(context.Context, *ui.UI, *proxy.Proxy, *host.Host) (string, error) {
-		return "", ended{errors.New("boom")}
-	}}
-	if code, err := runOne(context.Background(), ui.New(plain.New(&out), nil), boom, nil, nil); code != exitFail || err == nil || err.Error() != "boom" {
-		t.Fatalf("ended: exit %d, err %v", code, err)
-	}
-}
-
-// ended is an error that ends the session with err's text, as Upgrade
-// returns when the new console was not exported: one that errors.Is
-// task.ErrEnd and is not it.
-type ended struct{ err error }
-
-func (e ended) Error() string        { return e.err.Error() }
-func (e ended) Is(target error) bool { return target == task.ErrEnd }
-
-// TestRestartDecision: the new console starts only after a session that
-// asked for it ended cleanly, once per session.
-func TestRestartDecision(t *testing.T) {
-	clean := ending{restart: true, ended: true, session: exitOK}
-	marked := []string{"PATH=/bin", "STARGAITE_CONSOLE_REEXEC=1"}
-	for _, tc := range []struct {
-		name    string
-		e       ending
-		environ []string
-		exec    bool
-		line    string
-	}{
-		{"clean", clean, []string{"PATH=/bin"}, true, ""},
-		{"marked", clean, marked, false, "the console was restarted once in this session; ./setup.sh starts the new one"},
-		{"SIGINT", ending{restart: true, ended: true, signal: syscall.SIGINT}, nil, false, ""},
-		{"SIGTERM", ending{restart: true, ended: true, signal: syscall.SIGTERM}, nil, false, ""},
-		{"SIGHUP", ending{restart: true, ended: true, signal: syscall.SIGHUP}, nil, false, ""},
-		{"interrupted", ending{restart: true, ended: true, interrupted: true}, nil, false, ""},
-		{"panicked", ending{restart: true, ended: true, panicked: true}, nil, false, ""},
-		{"not ended", ending{restart: true}, nil, false, ""},
-		{"session 1", ending{restart: true, ended: true, session: exitFail}, nil, false, ""},
-		{"not asked", ending{ended: true}, nil, false, ""},
-		{"not asked, marked", ending{ended: true}, marked, false, ""},
-	} {
-		if exec, line := restartDecision(tc.e, tc.environ); exec != tc.exec || line != tc.line {
-			t.Errorf("%s: exec %v, line %q; want %v, %q", tc.name, exec, line, tc.exec, tc.line)
-		}
-	}
-}
-
 // TestRunOneQuit: Ctrl-C is exit 130, with nothing to print, even wrapped by
 // a task's last words, unless a restore ran to its end after it or an
 // upgrade did not finish: how it ended is then printed.
@@ -395,19 +334,32 @@ func TestOutsideClone(t *testing.T) {
 }
 
 func TestStatusPlain(t *testing.T) {
-	env, _ := fake(t, replies)
-	out, errOut, code := runConsole(t, console, env, "status")
-	want := "version: v1.2.3 running, dev in this clone\nprovider acme: credential resolved\nalias main: acme/a\n" +
-		"keys: none\nspend: not capped\ntelemetry: not set\n"
+	bin, _, port := ownClone(t, nil)
+	env, log := fake(t, replies)
+	out, errOut, code := runConsole(t, bin, env, "status")
+	want := "StargAIte v1.2.3 · running · http://127.0.0.1:" + port + "/v1 · console v-test\n\n" +
+		"  Providers  acme\n  Aliases    main → acme/a\n  Keys       none\n  Budgets    none\n  Traces     off\n\n" +
+		"Next\n" +
+		"  ./setup.sh alias --alias main             a fallback for alias main, which has one model\n" +
+		"  ./setup.sh cli settings set --budget limit_usd=<usd>,reset_interval=monthly  a cap on what the instance spends\n" +
+		"  ./setup.sh alias                          another alias, or a fallback for one\n" +
+		"  ./setup.sh key                            a key for another app\n" +
+		"  ./setup.sh cli usage show                 what was spent\n" +
+		"  ./setup.sh cli --help                     everything else\n"
 	if code != 0 || out != want || errOut != "" {
-		t.Fatalf("exit %d, stderr %q, stdout:\n%s", code, errOut, out)
+		t.Fatalf("exit %d, stderr %q, stdout:\n%s\nwant:\n%s", code, errOut, out, want)
+	}
+	if strings.Contains(readLog(t, log), "settings") || strings.Count(readLog(t, log), "compose exec") != 3 {
+		t.Errorf("the status read more than export, validate and version:\n%s", readLog(t, log))
 	}
 }
 
 func TestStatusFails(t *testing.T) {
+	bin, _, port := ownClone(t, nil)
 	env, _ := fake(t, "case \"$*\" in \"compose ps -q\") echo c0ffee ;; *) echo 'sk-hand-edited-secret'; exit 1 ;; esac\n")
-	out, errOut, code := runConsole(t, console, env, "status")
-	if code != 1 || out != "" || errOut != "stargaite-console: stargaite version: failed with exit 1\n" {
+	out, errOut, code := runConsole(t, bin, env, "status")
+	if code != 1 || out != "StargAIte · running · http://127.0.0.1:"+port+"/v1 · console v-test\n" ||
+		errOut != "stargaite-console: stargaite export: failed with exit 1\n" {
 		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errOut)
 	}
 }
@@ -417,8 +369,9 @@ func TestStatusFails(t *testing.T) {
 // took, and the log.
 func signalDuringHang(t *testing.T, sig syscall.Signal) (int, time.Duration, string) {
 	t.Helper()
+	bin, _, _ := ownClone(t, nil)
 	env, log := fake(t, hang)
-	cmd := exec.Command(console, "status")
+	cmd := exec.Command(bin, "status")
 	cmd.Env = env
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -470,17 +423,18 @@ func TestStatusSIGHUP(t *testing.T) {
 // exits after sessionBound with the signal's code and says why.
 func TestStatusSIGTERMBound(t *testing.T) {
 	var providers strings.Builder
-	for i := range 4000 {
+	for i := range 20000 { // one Providers line far longer than a pipe holds
 		if i > 0 {
 			providers.WriteString(",")
 		}
-		fmt.Fprintf(&providers, `{"name":"p%04d","credential":"resolved"}`, i)
+		fmt.Fprintf(&providers, `"p%05d":{}`, i)
 	}
-	answer := filepath.Join(t.TempDir(), "providers.json")
-	if err := os.WriteFile(answer, []byte(`{"providers":[`+providers.String()+`]}`+"\n"), 0o644); err != nil {
+	answer := filepath.Join(t.TempDir(), "export.json")
+	if err := os.WriteFile(answer, []byte(`{"version":1,"providers":{`+providers.String()+`}}`+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	body := strings.Replace(replies, `echo '{"providers":[{"name":"acme","credential":"resolved"}]}'`, "/bin/cat "+answer, 1)
+	body := strings.Replace(replies, `echo '{"version":1,"providers":{"acme":{"api_key_env":"ACME_API_KEY"}},"targets":{"acme/a":{"kind":"chat"}},"models":{"main":{"targets":["acme/a"]}},"keys":{}}'`, "/bin/cat "+answer, 1)
+	bin, _, _ := ownClone(t, nil)
 	env, _ := fake(t, body)
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -488,7 +442,7 @@ func TestStatusSIGTERMBound(t *testing.T) {
 	}
 	defer func() { _ = r.Close() }() // never read
 	var errb bytes.Buffer
-	cmd := exec.Command(console, "status")
+	cmd := exec.Command(bin, "status")
 	cmd.Env, cmd.Stdout, cmd.Stderr = env, w, &errb
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -787,7 +741,8 @@ esac
 // reads: one provider resolved, alias main, no key.
 var firstCLI = strings.Replace(keyCLI, `"compose ps -q") echo c0ffee ;;`, `"compose ps -q"|"compose ps -a -q") echo c0ffee ;;
 "compose exec -T stargaite /stargaite export --json") echo '{"version":1,"providers":{"acme":{}},"models":{"main":{"targets":["acme/a"]}}}' ;;
-"compose exec -T stargaite /stargaite validate --json") echo '{"findings":[]}' ;;`, 1)
+"compose exec -T stargaite /stargaite validate --json") echo '{"findings":[]}' ;;
+"compose exec -T stargaite /stargaite version --json") echo '{"version":"v1.2.3"}' ;;`, 1)
 
 // chatBody is the shim's chat completion (tests/setup/shim).
 const chatBody = `{"id":"c1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"fake reply"},"finish_reason":"stop"}]}`

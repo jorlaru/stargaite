@@ -333,7 +333,7 @@ func TestCallRefusableOther(t *testing.T) {
 // that may have made the key says so.
 func TestNewSecretNotUnderstood(t *testing.T) {
 	ctx := context.Background()
-	lost := "stargaite keys create: the answer was not understood, so the new secret of key k is lost: Change a key rotates it (" + stale + ")"
+	lost := "stargaite keys create: the answer was not understood, so the new secret of key k is lost: ./setup.sh cli keys rotate k rotates it (" + stale + ")"
 	for _, out := range []string{"not json sk-stargaite-leak", `{"findings":[],"secrets":{}}`, `{"findings":[],"secrets":{"other":"sk-x"}}`} {
 		secret, _, err := New(canned(out, 0, nil)).NewSecret(ctx, "keys create", nil, "k")
 		if secret != "" || err == nil || err.Error() != lost {
@@ -357,7 +357,7 @@ func TestNewSecretNotUnderstood(t *testing.T) {
 		{"", 137, "stargaite keys create: failed with exit 137"},
 	} {
 		_, _, err := New(canned(c.out, c.code, nil)).NewSecret(ctx, "keys create", nil, "k")
-		if want := c.want + ": key k may have been made (or rotated); if so its secret is lost: Change a key rotates it"; err == nil || err.Error() != want {
+		if want := c.want + ": key k may have been made (or rotated); if so its secret is lost: ./setup.sh cli keys rotate k rotates it"; err == nil || err.Error() != want {
 			t.Errorf("exit %d %s: err %v, want %q", c.code, c.out, err, want)
 		}
 	}
@@ -365,7 +365,7 @@ func TestNewSecretNotUnderstood(t *testing.T) {
 		return 0, errors.New("no docker")
 	}
 	_, _, err = New(failing).NewSecret(ctx, "keys create", nil, "k")
-	if want := "stargaite keys create: no docker: key k may have been made (or rotated); if so its secret is lost: Change a key rotates it"; err == nil || err.Error() != want {
+	if want := "stargaite keys create: no docker: key k may have been made (or rotated); if so its secret is lost: ./setup.sh cli keys rotate k rotates it"; err == nil || err.Error() != want {
 		t.Errorf("runner error: err %v, want %q", err, want)
 	}
 }

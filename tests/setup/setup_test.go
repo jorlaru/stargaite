@@ -160,8 +160,17 @@ func toolsDir(t *testing.T) string {
 // standard output and standard error.
 func (r *run) exec(args ...string) (int, string) {
 	r.t.Helper()
+	return r.execIn("", args...)
+}
+
+// execIn is exec with in as standard input, when not empty.
+func (r *run) execIn(in string, args ...string) (int, string) {
+	r.t.Helper()
 	cmd := exec.Command(r.bash, append([]string{filepath.Join(r.dir, "setup.sh")}, args...)...)
 	cmd.Env, cmd.Dir = r.env, r.dir
+	if in != "" {
+		cmd.Stdin = strings.NewReader(in)
+	}
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Start(); err != nil {
@@ -626,7 +635,7 @@ func TestSetupFlags(t *testing.T) {
 		}
 		for _, s := range []string{"the container runs; kept", "provider acme exists; kept", "ACME_API_KEY is in .env; kept",
 			"alias main exists, toward acme/m1; kept",
-			"key app exists, and its secret cannot be shown again: no key made and no test call; Change a key rotates it"} {
+			"key app exists, and its secret cannot be shown again: no key made and no test call; ./setup.sh cli keys rotate app rotates it"} {
 			if !strings.Contains(out, s) {
 				t.Errorf("again: no %q in:\n%s", s, out)
 			}
@@ -724,7 +733,7 @@ func TestSetupFlags(t *testing.T) {
 	// Run again (C55): each subcommand alone on the running installation,
 	// every answer a flag, through the CLI only.
 	t.Run("run again", func(t *testing.T) {
-		r := newRun(t, []string{"SRC=v", "PK=pk-lf-public", "SK=sk-lf-secret", "OT=Bearer otlp-secret"})
+		r := newRun(t, []string{"SRC=v"})
 		port := freePort(t)
 		if code, out := r.exec(acme(port)...); code != 0 {
 			t.Fatalf("install: exit %d:\n%s", code, out)
@@ -791,64 +800,50 @@ func TestSetupFlags(t *testing.T) {
 			t.Errorf("key for no alias: exit %d, %q:\n%s", code, got, out)
 		}
 
-		// The alias's budget is refused for acme/m1, which has no price: its
-		// prices are set, as of today, and the budget applied once more; the
-		// price cleared acme/m1's verification, and without --reverify it is
-		// only said, nothing paid. ollama/llama3, of a provider with billing
-		// none, is never asked about.
-		got, out = sub("budget", "--on", "alias:main", "--limit-usd", "5", "--input-price", "1.5", "--output-price", "6")
+		// What the console no longer guides is the CLI's, through ./setup.sh
+		// cli, its arguments unchanged and its exit code the CLI's (phase-8
+		// design section 3.1): a price, then budgets on an alias, the
+		// instance and a key.
 		today := time.Now().Format(time.DateOnly)
-		want = []string{"models list", "models set --budget limit_usd=5,reset_interval=monthly -- main", "targets list",
-			"targets set --pricing input_per_million=1.5,output_per_million=6,as_of=" + today + " -- acme/m1",
-			"models set --budget limit_usd=5,reset_interval=monthly -- main", "providers list", "targets list"}
-		if !slices.Equal(got, want) || !strings.Contains(out, "acme/m1 has no prices and a budget reaches it: its prices are asked") ||
-			!strings.Contains(out, "setting the prices of acme/m1 to 1.5 and 6 USD per million input and output tokens, as of "+today+", which clears its verification") ||
-			!strings.Contains(out, "1 target(s) must be checked again: 1 paid call(s) (--reverify asks for it)") ||
-			!strings.Contains(out, "Done: alias main, budget 5 USD, reset monthly.") || strings.Contains(out, "ollama/llama3 has no prices") {
-			t.Errorf("budget: %q, want %q:\n%s", got, want, out)
+		cliRuns := func(runs ...[]string) {
+			t.Helper()
+			for _, args := range runs {
+				got, out := sub(append([]string{"cli"}, args...)...)
+				want := []string{strings.Join(slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a == "--json" }), " ")}
+				if !slices.Equal(got, want) || !strings.Contains(out, `"findings":[]`) && !strings.Contains(out, `"outcome":"accepted"`) {
+					t.Errorf("cli %q: %q, want %q:\n%s", args, got, want, out)
+				}
+			}
 		}
-		// A budget that replaces one is confirmed: without --yes, exit 2 and
-		// nothing set.
+		cliRuns([]string{"targets", "set", "--json", "--pricing", "input_per_million=1.5,output_per_million=6,as_of=" + today, "--", "acme/m1"},
+			[]string{"models", "set", "--json", "--budget", "limit_usd=5,reset_interval=monthly", "--", "main"},
+			[]string{"settings", "set", "--json", "--budget", "limit_usd=20,reset_interval=daily"},
+			[]string{"keys", "set", "--json", "--budget", "limit_usd=0.5,reset_interval=never", "--", "app"})
 		before = len(r.cli())
-		code, out = r.exec("budget", "--on", "alias:main", "--limit-usd", "7")
-		if got := r.cli()[before:]; code != 2 ||
-			!strings.Contains(out, "missing --yes: the budget of alias main, 5 USD, resets monthly, is replaced by 7 USD, reset monthly") ||
-			!slices.Equal(got, []string{"models list"}) {
-			t.Errorf("budget replaced without --yes: exit %d, %q:\n%s", code, got, out)
-		}
-		if got, out = sub("budget", "--on", "alias:main", "--limit-usd", "7", "--yes"); !slices.Equal(got, []string{"models list",
-			"models set --budget limit_usd=7,reset_interval=monthly -- main"}) {
-			t.Errorf("budget replaced: %q:\n%s", got, out)
-		}
-		got, out = sub("budget", "--on", "instance", "--limit-usd", "20", "--reset", "daily")
-		if !slices.Equal(got, []string{"settings show", "settings set --budget limit_usd=20,reset_interval=daily"}) {
-			t.Errorf("budget on the instance: %q:\n%s", got, out)
-		}
-		if got, out = sub("budget", "--on", "key:app", "--limit-usd", "0.5", "--reset", "never"); !slices.Equal(got,
-			[]string{"keys list", "keys set --budget limit_usd=0.5,reset_interval=never -- app"}) {
-			t.Errorf("budget on a key: %q:\n%s", got, out)
+		code, out = r.exec("cli", "keys", "set", "--json", "--budget", "limit_usd=1", "--", "nope")
+		if got := r.cli()[before:]; code != 1 || !strings.Contains(out, "key does not exist") || len(got) != 1 {
+			t.Errorf("cli refused: exit %d, %q:\n%s", code, got, out)
 		}
 
-		// Langfuse: both keys into .env, then set, the container recreated
-		// to read them, and the test's line as the CLI prints it.
-		got, out = sub("telemetry", "--backend", "langfuse", "--endpoint", "https://lf.example/api/public/otel",
-			"--langfuse-public-env", "PK", "--langfuse-secret-env", "SK", "--yes")
-		want = []string{"telemetry status", "telemetry set --otlp-endpoint https://lf.example/api/public/otel --preset langfuse", "telemetry status", "telemetry test"}
-		if !slices.Equal(got, want) || r.count("docker", "compose up -d --no-build") != 3 ||
-			!strings.Contains(out, "span: accepted (200) · trace_id=4bf92f3577b34da6a3ce929d0e0e4736") {
-			t.Errorf("telemetry langfuse: %q, want %q:\n%s", got, want, out)
+		// Telemetry: its credentials through ./setup.sh secret, one line each
+		// of standard input, the container recreated once a run; then the
+		// CLI sets the exporter and tests it.
+		up := r.count("docker", "compose up -d --no-build")
+		code, out = r.execIn("pk-lf-public\nsk-lf-secret\n", "secret", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY")
+		all += out
+		if code != 0 || r.count("docker", "compose up -d --no-build") != up+1 ||
+			!strings.Contains(out, "Done: LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY written to .env, and the container recreated.") {
+			t.Errorf("secret langfuse: exit %d:\n%s", code, out)
 		}
-		// Any OTLP endpoint on the host, after Langfuse: the block is unset
-		// first, so Langfuse's keys never go to it; a header credential into
-		// .env, the endpoint reached as a local provider is.
-		got, out = sub("telemetry", "--backend", "otlp", "--endpoint", "http://localhost:4318", "--header-name", "Authorization", "--key-env", "OT", "--yes")
-		want = []string{"telemetry status", "telemetry unset --yes",
-			"telemetry set --otlp-endpoint http://host.docker.internal:4318 --header-env Authorization=OTLP_AUTHORIZATION --allow-private-network",
-			"telemetry status", "telemetry test"}
-		if !slices.Equal(got, want) || r.count("docker", "compose up -d --no-build") != 4 ||
-			!strings.Contains(out, "telemetry toward https://lf.example/api/public/otel is replaced whole") {
-			t.Errorf("telemetry otlp: %q, want %q:\n%s", got, want, out)
+		code, out = r.execIn("Bearer otlp-secret\n", "secret", "OTLP_AUTHORIZATION")
+		all += out
+		if code != 0 || r.count("docker", "compose up -d --no-build") != up+2 {
+			t.Errorf("secret otlp: exit %d:\n%s", code, out)
 		}
+		cliRuns([]string{"telemetry", "set", "--json", "--otlp-endpoint", "https://lf.example/api/public/otel", "--preset", "langfuse"},
+			[]string{"telemetry", "test", "--json"},
+			[]string{"telemetry", "unset", "--json", "--yes"},
+			[]string{"telemetry", "set", "--json", "--otlp-endpoint", "http://host.docker.internal:4318", "--header-env", "Authorization=OTLP_AUTHORIZATION", "--allow-private-network"})
 		env := r.file(".env")
 		for _, s := range []string{"LANGFUSE_PUBLIC_KEY='pk-lf-public'\n", "LANGFUSE_SECRET_KEY='sk-lf-secret'\n", "OTLP_AUTHORIZATION='Bearer otlp-secret'\n"} {
 			if !strings.Contains(env, s) {
@@ -856,25 +851,20 @@ func TestSetupFlags(t *testing.T) {
 			}
 		}
 
+		// The status reads export, validate and version, and shows them.
 		got, out = sub("status")
-		if !slices.Equal(got, []string{"version", "providers list", "models list", "targets list", "keys list", "settings show", "telemetry status"}) {
+		if slices.Sort(got); !slices.Equal(got, []string{"export", "validate", "version"}) {
 			t.Errorf("status: %q", got)
 		}
-		for _, s := range []string{"version: v0.6.0-fake running, dev in this clone", "provider acme: credential resolved", "provider ollama: credential none",
-			"telemetry http://host.docker.internal:4318: credentials resolved", "spend: capped at 20 USD, resets daily"} {
+		for _, s := range []string{"StargAIte v0.6.0-fake · running · ", "  Providers  acme, ollama\n",
+			"  Budgets    instance 20 USD, resets daily\n             alias main 5 USD, resets monthly\n             key app 0.5 USD, resets never\n",
+			"  Traces     http://host.docker.internal:4318\n"} {
 			if !strings.Contains(out, s) {
 				t.Errorf("status: no %q in:\n%s", s, out)
 			}
 		}
 		if n := r.count("docker", "targets verify"); n != 2 {
 			t.Errorf("%d verify, want 2: the install's and the alias's", n)
-		}
-		// A block the CLI refuses after the unset: said, since nothing is
-		// set any more.
-		code, out = r.exec("telemetry", "--backend", "otlp", "--endpoint", "otlp.example:4318", "--yes")
-		all += out
-		if code != 1 || !strings.Contains(out, "telemetry is now unset; it was toward http://host.docker.internal:4318\n") {
-			t.Errorf("telemetry refused: exit %d:\n%s", code, out)
 		}
 		for _, secret := range []string{"pk-lf-public", "sk-lf-secret", "otlp-secret"} {
 			if found := r.leaks(secret, all); len(found) > 0 {
@@ -884,64 +874,31 @@ func TestSetupFlags(t *testing.T) {
 	})
 
 	// A run refused at the confirmation writes nothing, so the same run with
-	// --yes recreates the container and reaches its end; a credential in .env
-	// that the container lacks, as after a run interrupted before its
-	// recreate, is read by a recreate too.
+	// --yes recreates the container and reaches its end.
 	t.Run("resume", func(t *testing.T) {
-		r := newRun(t, []string{"SRC=v", "OT=Bearer otlp-secret"})
+		r := newRun(t, []string{"SRC=v"})
 		port := freePort(t)
 		if code, out := r.exec(acme(port)...); code != 0 {
 			t.Fatalf("install: exit %d:\n%s", code, out)
 		}
-		otlp := []string{"telemetry", "--backend", "otlp", "--endpoint", "https://otlp.example", "--header-name", "Authorization", "--key-env", "OT"}
-		for _, args := range [][]string{{"provider", "--provider", "ollama"}, otlp} {
-			up := r.count("docker", "compose up")
-			files := r.written()
-			if code, out := r.exec(args...); code != 2 || !strings.Contains(out, "missing --yes: writing ") || r.written() != files {
-				t.Errorf("%q without --yes: exit %d, files:\n%s\nwere:\n%s\n%s", args, code, r.written(), files, out)
-			}
-			code, out := r.exec(append(args, "--yes")...)
-			if code != 0 || r.count("docker", "compose up") != up+1 {
-				t.Errorf("%q again with --yes: exit %d, %d compose up, want %d:\n%s", args, code, r.count("docker", "compose up"), up+1, out)
-			}
-		}
-		if !strings.Contains(r.file(".env"), "OTLP_AUTHORIZATION='Bearer otlp-secret'") || !strings.Contains(r.file("compose.override.yaml"), "host-gateway") {
-			t.Errorf(".env %q, override %q", r.file(".env"), r.file("compose.override.yaml"))
-		}
-		// Written to .env by a run that stopped before its recreate.
-		env := r.file(".env") + "OTLP_X_TOK='v'\n"
-		if err := os.WriteFile(filepath.Join(r.dir, ".env"), []byte(env), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		args := []string{"provider", "--provider", "ollama"}
 		up := r.count("docker", "compose up")
-		code, out := r.exec("telemetry", "--backend", "otlp", "--endpoint", "https://otlp.example", "--header-name", "X-Tok", "--yes")
-		if code != 0 || r.count("docker", "compose up") != up+1 || !strings.Contains(out, "OTLP_X_TOK is in .env; kept") ||
-			!strings.Contains(out, "the container is recreated if it has not read OTLP_X_TOK yet") || !strings.Contains(out, "span: accepted (200)") {
-			t.Errorf("credential kept but unresolved: exit %d, %d compose up, want %d:\n%s", code, r.count("docker", "compose up"), up+1, out)
+		files := r.written()
+		if code, out := r.exec(args...); code != 2 || !strings.Contains(out, "missing --yes: writing ") || r.written() != files {
+			t.Errorf("%q without --yes: exit %d, files:\n%s\nwere:\n%s\n%s", args, code, r.written(), files, out)
 		}
-	})
-
-	// A local telemetry endpoint on an installation without the override:
-	// the override is written only once the recreate is confirmed.
-	t.Run("local telemetry", func(t *testing.T) {
-		r := newRun(t, []string{"SRC=v"})
-		if code, out := r.exec(acme(freePort(t))...); code != 0 {
-			t.Fatalf("install: exit %d:\n%s", code, out)
-		}
-		args := []string{"telemetry", "--backend", "otlp", "--endpoint", "http://127.0.0.1:4318"}
-		if code, out := r.exec(args...); code != 2 || !strings.Contains(out, "missing --yes: writing compose.override.yaml with host_gateway=1") ||
-			strings.Contains(r.written(), "host_gateway") {
-			t.Errorf("without --yes: exit %d:\n%s", code, out)
-		}
-		before := len(r.cli())
 		code, out := r.exec(append(args, "--yes")...)
-		want := []string{"telemetry status", "telemetry set --otlp-endpoint http://host.docker.internal:4318 --allow-private-network", "telemetry status", "telemetry test"}
-		if got := r.cli()[before:]; code != 0 || !slices.Equal(got, want) || r.count("docker", "compose up -d --no-build") != 2 ||
-			!strings.Contains(r.file("compose.override.yaml"), `      - "host.docker.internal:host-gateway"`) || strings.Contains(out, "Ollama") {
-			t.Errorf("exit %d, %q, want %q:\n%s", code, got, want, out)
+		if code != 0 || r.count("docker", "compose up") != up+1 || !strings.Contains(r.file("compose.override.yaml"), "host-gateway") {
+			t.Errorf("%q again with --yes: exit %d, %d compose up, want %d, override %q:\n%s", args, code, r.count("docker", "compose up"), up+1,
+				r.file("compose.override.yaml"), out)
 		}
-		if code, out := r.exec("status"); code != 0 || !strings.Contains(out, "telemetry http://host.docker.internal:4318: no credential") {
-			t.Errorf("status: exit %d:\n%s", code, out)
+		// secret reads one line of standard input per variable: input that
+		// ends first writes nothing and recreates nothing.
+		up, files = r.count("docker", "compose up"), r.written()
+		code, out = r.execIn("only-one\n", "secret", "A_KEY", "B_KEY")
+		if code != 1 || !strings.Contains(out, "no value of B_KEY on standard input: pipe one line per variable, or run it at a terminal") || strings.Contains(out, "only-one") ||
+			r.written() != files || r.count("docker", "compose up") != up {
+			t.Errorf("secret with short input: exit %d:\n%s", code, out)
 		}
 	})
 
@@ -955,7 +912,7 @@ func TestSetupFlags(t *testing.T) {
 			t.Errorf("key: exit %d:\n%s", code, out)
 		}
 		code, out = r.exec("status")
-		if code != 0 || !strings.Contains(out, "version: dev in this clone; no container runs") || len(r.cli()) != 0 {
+		if code != 0 || !strings.Contains(out, " · not installed · ") || !strings.Contains(out, "./setup.sh install  the first run") || len(r.cli()) != 0 {
 			t.Errorf("status: exit %d:\n%s", code, out)
 		}
 		// The port .env names, taken by another service, is not the matter.
@@ -987,15 +944,17 @@ func TestSetupFlags(t *testing.T) {
 		}
 	})
 
-	// A telemetry test that fails prints its line and exits 1.
-	t.Run("telemetry test fails", func(t *testing.T) {
-		r := newRun(t, []string{"SRC=v", "FAKE_TELEMETRY=unauthorized"})
-		if code, out := r.exec(acme(freePort(t))...); code != 0 {
-			t.Fatalf("install: exit %d:\n%s", code, out)
-		}
-		code, out := r.exec("telemetry", "--backend", "otlp", "--endpoint", "https://otlp.example")
-		if code != 1 || !strings.Contains(out, "authorized: no (401) · bad credentials") || strings.Contains(out, "failed with exit") {
-			t.Errorf("exit %d:\n%s", code, out)
+	// cli's standard output is the CLI's alone, even when the console is
+	// built first: what setup.sh says goes to standard error.
+	t.Run("cli output", func(t *testing.T) {
+		r := newRun(t, nil)
+		cmd := exec.Command(r.bash, filepath.Join(r.dir, "setup.sh"), "cli", "--help")
+		cmd.Env, cmd.Dir = r.env, r.dir
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		if err := cmd.Run(); err != nil || !strings.HasPrefix(stdout.String(), "usage: stargaite <command>") ||
+			!strings.Contains(stderr.String(), "building the console") {
+			t.Errorf("%v; stdout %q, stderr %q", err, stdout.String(), stderr.String())
 		}
 	})
 
@@ -1030,14 +989,14 @@ func TestSetupFlags(t *testing.T) {
 		gitIn(t, r.dir, "commit", "-q", "-m", "first")
 		gitIn(t, r.dir, "tag", "v0.0.0-shim")
 		code, out := r.exec("status")
-		if code != 0 || !strings.Contains(out, "version: v0.0.0-shim in this clone; no container runs") ||
+		if code != 0 || !strings.Contains(out, "· not installed · http://127.0.0.1:4000/v1 · console v0.0.0-shim\n") ||
 			r.count("timeout", "timeout --foreground -k 10 1200 "+export) != 1 || r.count("docker", export) != 1 {
 			t.Errorf("first status: exit %d, %d exports:\n%s", code, r.count("docker", export), out)
 		}
 		if fi, err := os.Stat(filepath.Join(r.dir, "bin", "stargaite-console")); err != nil || fi.Mode().Perm() != 0o755 {
 			t.Errorf("bin/stargaite-console: %v", err)
 		}
-		if code, out := r.exec("status"); code != 0 || !strings.Contains(out, "version: v0.0.0-shim in this clone") || r.count("docker", export) != 1 {
+		if code, out := r.exec("status"); code != 0 || !strings.Contains(out, "· console v0.0.0-shim\n") || r.count("docker", export) != 1 {
 			t.Errorf("second status: exit %d, %d exports, want 1:\n%s", code, r.count("docker", export), out)
 		}
 		// A dirty clone exports every time.
@@ -1045,7 +1004,7 @@ func TestSetupFlags(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i := 2; i <= 3; i++ {
-			if code, out := r.exec("status"); code != 0 || !strings.Contains(out, "version: v0.0.0-shim-dirty in this clone") || r.count("docker", export) != i {
+			if code, out := r.exec("status"); code != 0 || !strings.Contains(out, "· console v0.0.0-shim\n") || r.count("docker", export) != i {
 				t.Errorf("dirty status: exit %d, %d exports, want %d:\n%s", code, r.count("docker", export), i, out)
 			}
 		}
@@ -1056,8 +1015,8 @@ func TestSetupFlags(t *testing.T) {
 			name, bin, want string
 			git             bool
 		}{
-			{"dirty console", consoleDirtyBin, "version: v0.0.0-shim-dirty in this clone", true},
-			{"dev console", consoleDevBin, "version: dev in this clone", false},
+			{"dirty console", consoleDirtyBin, "· console v0.0.0-shim-dirty\n", true},
+			{"dev console", consoleDevBin, "· console dev\n", false},
 		} {
 			r := newRun(t, []string{"SETUP_CONSOLE=" + c.bin})
 			if c.git {
@@ -1137,35 +1096,15 @@ func TestSetupNoTTY(t *testing.T) {
 	// a missing answer exits 2 naming its flag, before the change it is for,
 	// with .env and the override as they were; a wrong value exits 2 too.
 	// Their controls are TestSetupFlags/run again.
-	budget := []string{"budget", "--on", "alias:main", "--limit-usd", "5", "--input-price", "1", "--output-price", "2"}
-	langfuse := []string{"telemetry", "--backend", "langfuse", "--endpoint", "https://lf.example/api/public/otel",
-		"--langfuse-public-env", "SRC", "--langfuse-secret-env", "SRC", "--yes"}
-	otlp := []string{"telemetry", "--backend", "otlp", "--endpoint", "https://otlp.example", "--header-name", "Authorization", "--key-env", "SRC", "--yes"}
 	for _, c := range []struct {
 		args    []string
 		missing string
 		cli     []string // the CLI calls after the install's, which change nothing
 	}{
-		{without(budget, "--on"), "missing --on: what the budget is on", nil},
-		// The budget's scope is read before its limit and reset are asked
-		// (owner, C63-Q5): one read, nothing written.
-		{without(budget, "--limit-usd"), "missing --limit-usd", []string{"models list"}},
-		{without(budget, "--input-price"), "missing --input-price: the price of acme/m1 in USD per million input tokens",
-			[]string{"models list", "models set --budget limit_usd=5,reset_interval=monthly -- main", "targets list"}},
-		{append(slices.Clone(budget), "--on", "alias"), "--on: instance, alias:<name> or key:<name> is needed", nil},
-		{append(slices.Clone(budget), "--reset", "weekly"), "--reset: weekly is not one of monthly, daily, never", []string{"models list"}},
-		{append(slices.Clone(budget), "--limit-usd", "5,reset_interval=never"), "--limit-usd: a number of USD is needed", []string{"models list"}},
-		{append(slices.Clone(budget), "--input-price", "1,as_of=2020-01-01"), "--input-price: --input-price and --output-price take a number of USD",
-			[]string{"models list", "models set --budget limit_usd=5,reset_interval=monthly -- main", "targets list"}},
-		{without(langfuse, "--backend"), "missing --backend", nil},
-		{append(slices.Clone(langfuse), "--backend", "zipkin"), "--backend: zipkin is not one of langfuse, otlp, off", nil},
-		{without(langfuse, "--endpoint"), "missing --endpoint", nil},
-		{without(langfuse, "--langfuse-public-env"), "missing --langfuse-public-env", []string{"telemetry status"}},
-		{without(langfuse, "--langfuse-secret-env"), "missing --langfuse-secret-env", []string{"telemetry status"}},
-		{append(slices.Clone(langfuse), "--header-name", "Authorization"), "--header-name and --key-env are for --backend otlp", nil},
-		{without(otlp, "--header-name"), "--key-env holds the credential of --header-name: give both", nil},
-		{without(otlp, "--key-env"), "missing --key-env: OTLP_AUTHORIZATION", []string{"telemetry status"}},
-		{without(otlp, "--yes"), "missing --yes: writing OTLP_AUTHORIZATION to .env, and the container is then recreated", []string{"telemetry status"}},
+		{[]string{"secret"}, "missing the variables: ./setup.sh secret <VAR>… [--unset]", nil},
+		{[]string{"secret", "A_KEY", "sk-typed-value"}, "give variable names only (letters, digits, _): each value is typed hidden, or read from standard input", nil},
+		{[]string{"secret", "STARGAITE_PORT"}, "STARGAITE_PORT belongs to the console: ./setup.sh install and remote set it", nil},
+		{[]string{"secret", "A_KEY", "--value", "x"}, "unknown flag --value", nil},
 		{[]string{"provider", "--provider", "ollama"}, "missing --yes: writing compose.override.yaml with host_gateway=1", []string{"providers presets", "providers list",
 			"providers add --base-url http://host.docker.internal:11434/v1 --allow-private-network -- ollama"}},
 		{[]string{"alias", "--provider", "acme", "--alias", "other"}, "missing --model", []string{"models list", "providers list"}},
@@ -1180,7 +1119,7 @@ func TestSetupNoTTY(t *testing.T) {
 			}
 			before, up, files := len(r.cli()), r.count("docker", "compose up"), r.written()
 			code, out := r.exec(c.args...)
-			if got := r.cli()[before:]; code != 2 || !strings.Contains(out, c.missing) || !slices.Equal(got, c.cli) || r.count("docker", "compose up") != up {
+			if got := r.cli()[before:]; code != 2 || !strings.Contains(out, c.missing) || strings.Contains(out, "sk-typed-value") || !slices.Equal(got, c.cli) || r.count("docker", "compose up") != up {
 				t.Errorf("exit %d, want 2 and %q; CLI calls %q, want %q:\n%s", code, c.missing, got, c.cli, out)
 			}
 			if r.written() != files {
@@ -1208,7 +1147,7 @@ func TestSetupUsage(t *testing.T) {
 		{[]string{"help"}, 0, "\nsubcommands:\n  install   the first run"},
 		{[]string{"--help"}, 0, "\n  upgrade   fast-forward this clone to its upstream and rebuild"},
 		{[]string{"-h"}, 0, "\n  --rebuild                 rebuild this clone's version, without fetching\n"},
-		{[]string{"help"}, 0, "\nor the stargaite command: docker compose exec -T stargaite /stargaite help\n"},
+		{[]string{"help"}, 0, "\ntraces, usage and cost) is the admin CLI: ./setup.sh cli --help, and\n"},
 		{nil, 2, "setup.sh: no subcommand; ./setup.sh help lists them\n"},
 		{[]string{"frobnicate"}, 2, "setup.sh: unknown subcommand \"frobnicate\"; ./setup.sh help lists them\n"},
 	} {
@@ -1322,9 +1261,9 @@ func TestSetupPrompts(t *testing.T) {
 		t.Fatalf("install: exit %d:\n%s", code, out)
 	}
 
-	// No subcommand at a terminal: the console's home, left with Ctrl-C.
-	if code, out := r.pty(nil, step{"What do you want to do?", "\x03"}); code != 130 {
-		t.Errorf("no subcommand: exit %d, want 130:\n%s", code, out)
+	// No subcommand at a terminal, everything set up: the status.
+	if code, out := r.pty(nil); code != 0 || !strings.Contains(out, " · running · ") || !strings.Contains(out, "  Keys       app (main)") {
+		t.Errorf("no subcommand: exit %d, want 0 and the status:\n%s", code, out)
 	}
 }
 
@@ -1366,37 +1305,27 @@ func TestSetupSecrets(t *testing.T) {
 			t.Errorf("--key-env %s: exit %d:\n%s", pasted, code, out)
 		}
 	}
-	// telemetry reads its credential in the console: a value .env cannot hold,
-	// a value given instead of a name and a variable not exported are refused,
-	// and --replace replaces it.
-	t.Run("telemetry", func(t *testing.T) {
-		r := newRun(t, []string{"SRC=v", "Q=it's", "NL=two\nlines", `BS=ends\`, "OT=first", "OT2=second"})
+	// secret reads each value from standard input: a value .env cannot hold
+	// is refused, and a second run replaces the first.
+	t.Run("secret", func(t *testing.T) {
+		r := newRun(t, []string{"SRC=v"})
 		if code, out := r.exec(acme(freePort(t))...); code != 0 {
 			t.Fatalf("install: exit %d:\n%s", code, out)
 		}
-		otlp := func(more ...string) []string {
-			return append([]string{"telemetry", "--backend", "otlp", "--endpoint", "https://otlp.example", "--header-name", "Authorization", "--yes"}, more...)
-		}
 		env := r.file(".env")
-		for _, bad := range []string{"Q", "NL", "BS"} {
-			if code, out := r.exec(otlp("--key-env", bad)...); code != 1 || !strings.Contains(out, ".env cannot hold it") || r.file(".env") != env {
-				t.Errorf("%s: exit %d, .env %q:\n%s", bad, code, r.file(".env"), out)
+		for _, bad := range []string{"it's", `ends\`} {
+			if code, out := r.execIn(bad+"\n", "secret", "OTLP_AUTHORIZATION"); code != 1 || !strings.Contains(out, ".env cannot hold it") || r.file(".env") != env {
+				t.Errorf("%q: exit %d, .env %q:\n%s", bad, code, r.file(".env"), out)
 			}
 		}
-		if code, out := r.exec(otlp("--key-env", "sk-pasted-value")...); code != 2 || strings.Contains(out, "sk-pasted-value") ||
-			!strings.Contains(out, "--key-env takes the name of a variable exported to the console") || r.file(".env") != env {
-			t.Errorf("a value for a name: exit %d:\n%s", code, out)
-		}
-		// from is one of setup.sh's own variables, not exported to it.
-		if code, out := r.exec(otlp("--key-env", "from")...); code != 2 ||
-			!strings.Contains(out, "--key-env takes the name of a variable exported to the console") || r.file(".env") != env {
-			t.Errorf("a variable not exported: exit %d:\n%s", code, out)
-		}
-		if code, out := r.exec(otlp("--key-env", "OT")...); code != 0 || !strings.Contains(r.file(".env"), "\nOTLP_AUTHORIZATION='first'\n") {
-			t.Fatalf("first: exit %d, .env %q:\n%s", code, r.file(".env"), out)
-		}
-		if code, out := r.exec(otlp("--key-env", "OT2", "--replace")...); code != 0 || !strings.Contains(r.file(".env"), "\nOTLP_AUTHORIZATION='second'\n") {
-			t.Errorf("--replace: exit %d, .env %q:\n%s", code, r.file(".env"), out)
+		for _, v := range []string{value, "s3cond-v4lue"} {
+			code, out := r.execIn(v+"\n", "secret", "OTLP_AUTHORIZATION")
+			if code != 0 || !strings.Contains(r.file(".env"), "\nOTLP_AUTHORIZATION='"+v+"'\n") {
+				t.Errorf("%q: exit %d, .env %q:\n%s", v, code, r.file(".env"), out)
+			}
+			if found := r.leaks(v, out); len(found) > 0 {
+				t.Errorf("%q is in %q", v, found)
+			}
 		}
 	})
 	t.Run("leaking control", func(t *testing.T) {
@@ -1412,7 +1341,7 @@ func TestSetupSecrets(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(r.dir, "setup.sh"), []byte(leaky), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		_, out := r.exec("telemetry", "--backend", "otlp", "--endpoint", "https://otlp.example", "--header-name", "Authorization", "--key-env", "OT", "--yes")
+		_, out := r.execIn(value+"\n", "secret", "OTLP_AUTHORIZATION")
 		if found := r.leaks(value, out); !slices.Contains(found, "the argv of sleep") {
 			t.Errorf("the leak was not caught: %q", found)
 		}
@@ -1421,11 +1350,11 @@ func TestSetupSecrets(t *testing.T) {
 
 // TestSetupOverride: an override without the marker is the reader's and is
 // left untouched, the step that needs it stopping with what to add; control:
-// one that holds the line goes on. telemetry toward an endpoint on the host
-// needs the host-gateway line. One with the marker, regenerated keeping the
+// one that holds the line goes on. A provider on the host (Ollama) needs the
+// host-gateway line. One with the marker, regenerated keeping the
 // "# setup:" lines it holds, is TestSendTracesOverride's.
 func TestSetupOverride(t *testing.T) {
-	local := []string{"telemetry", "--backend", "otlp", "--endpoint", "http://127.0.0.1:4318", "--yes"}
+	local := []string{"provider", "--provider", "ollama", "--yes"}
 	// installed is an installation whose override is then the one given.
 	installed := func(override string) *run {
 		t.Helper()
@@ -1634,7 +1563,7 @@ func TestSetupRemote(t *testing.T) {
 			!strings.Contains(out, "stargaite-console: upgrades come from a git clone of stargaite, with git: see https://git-scm.com/downloads") {
 			t.Errorf("upgrade: exit %d:\n%s", code, out)
 		}
-		if code, out := r.exec("status"); code != 0 || !strings.Contains(out, "provider acme: credential resolved") {
+		if code, out := r.exec("status"); code != 0 || !strings.Contains(out, "  Providers  acme\n") || strings.Contains(out, "credential") {
 			t.Errorf("status: exit %d:\n%s", code, out)
 		}
 		for _, c := range execs(r, n) {
@@ -1960,7 +1889,7 @@ func TestSetupPrereqs(t *testing.T) {
 		if code, out := r.exec(acme(port)...); code != 0 {
 			t.Fatalf("install: exit %d:\n%s", code, out)
 		}
-		if code, out := r.exec("status"); code != 0 || !strings.Contains(out, "provider acme: credential resolved") {
+		if code, out := r.exec("status"); code != 0 || !strings.Contains(out, "  Providers  acme\n") || strings.Contains(out, "credential") {
 			t.Errorf("status: exit %d:\n%s", code, out)
 		}
 	})
@@ -2293,7 +2222,7 @@ func TestSetupUpgrade(t *testing.T) {
 		if strings.Contains(out, "the upgrade failed") {
 			t.Errorf("a failure printed:\n%s", out)
 		}
-		if code, out := r.exec("status", "--check"); code != 0 || !strings.Contains(out, "version: "+want+" running, "+want+" in this clone") ||
+		if code, out := r.exec("status", "--check"); code != 0 || !strings.Contains(out, "StargAIte "+want+" · running · ") ||
 			!strings.Contains(out, "upgrade: none, up to date") {
 			t.Errorf("status --check after: exit %d:\n%s", code, out)
 		}

@@ -103,8 +103,8 @@ names what to fix (for example, a key with a budget needs prices on every target
   the exact `restore` of that backup and `docker tag` of the previous image. Nothing rolls back by itself, since a
   migration is one-way and an older binary refuses a newer store; the way back is printed before the new version
   starts, so it is on screen even when the start is interrupted. `./setup.sh upgrade --rebuild` rebuilds the clone's
-  own version the same way, fetching and merging nothing: the console's home offers it when the running proxy is
-  another version. At a terminal the console then exports the new console and restarts as it.
+  own version the same way, fetching and merging nothing: the status suggests it when the running proxy is
+  another version. At a terminal the console then exports the new console, which the next `./setup.sh` runs.
   `./setup.sh status --check` says whether an upgrade is available. By hand: take a backup, `git pull --ff-only`, then
   step 2.
 - **Back up.** `(umask 077 && stargaite backup - > backup.db)` writes a checked copy, taken while traffic flows, to a
@@ -120,6 +120,36 @@ Without Docker, the same runs from the binary: `go build -o stargaite ./cmd/star
 `./stargaite serve --data-dir /var/lib/stargaite --env-file /etc/stargaite/env` under your service manager, with the
 env file readable only by the user that runs it. An env file is read again on `stargaite secrets reload`, so a
 credential rotates without a restart (see [Provider credentials](#provider-credentials)).
+
+## From the console to the CLI
+
+The console guides only what the admin CLI cannot do: the machine, the secrets in `.env`, and the flows that need a
+provider's model list, a free key check or a key shown once (`./setup.sh install`, `provider`, `alias`, `key`).
+Everything else is the admin CLI, run in the container by `./setup.sh cli <command>`, its arguments unchanged
+(`./setup.sh cli --help` lists them). `./setup.sh` with no subcommand prints the status, with the command for each
+thing that needs attention.
+
+| To | Run |
+|---|---|
+| See what exists, what needs attention, what to do next | `./setup.sh` or `./setup.sh status [--check]` |
+| Replace a provider's key | `./setup.sh provider --provider <p> --replace` |
+| Change a provider's timeout or plan | `./setup.sh cli providers set <p> --total-ms <ms> --billing <b> --quota <q>` |
+| Remove a provider and its key | `./setup.sh cli models set <a> --target …` to drop its targets from each alias, `./setup.sh cli targets remove <t> --yes` for each, `./setup.sh cli providers remove <p> --yes`, then `./setup.sh secret <VAR> --unset` |
+| Add a fallback to an alias | `./setup.sh alias --alias <a>` (at a terminal, picked from a list), or `--fallback <p/m>` |
+| Reorder or drop an alias's targets | `./setup.sh cli models set <a> --target <first> --target <second>` (the whole list) |
+| Set an alias's effort or output cap | `./setup.sh cli models set <a> --effort <level> --max-output-tokens <n>` |
+| See what an alias sends | `./setup.sh cli models explain <a>` |
+| Remove an alias | `./setup.sh cli models remove <a> --yes` |
+| Rotate, revoke or limit a key | `./setup.sh cli keys rotate <k>` (prints the new secret once), `./setup.sh cli keys revoke <k>`, `./setup.sh cli keys set <k> --model <a> --rpm-limit <n> --budget …` |
+| See usage and cost | `./setup.sh cli usage show --since 24h --by key,model` |
+| Check one target (paid) | `./setup.sh cli targets verify <t> --max-output-tokens 64` |
+| Check the whole configuration | `./setup.sh cli validate` |
+| Cap spending | `./setup.sh cli settings set --budget limit_usd=<usd>,reset_interval=monthly` (instance), `./setup.sh cli models set <a> --budget …`, `./setup.sh cli keys set <k> --budget …`; prices first: `./setup.sh cli targets set <t> --pricing …`, which clears the target's check (then `targets verify`) |
+| Send traces | `./setup.sh secret LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY`, then `./setup.sh cli telemetry set --preset langfuse --otlp-endpoint https://<host>/api/public/otel`, then `./setup.sh cli telemetry test`; any OTLP endpoint: `./setup.sh secret <VAR>`, then `./setup.sh cli telemetry set --otlp-endpoint <url> --header-env <header>=<VAR>`. An endpoint on this host is `http://host.docker.internal:<port>` with `--allow-private-network`, and needs the `host.docker.internal:host-gateway` line of `compose.override.yaml`, which `./setup.sh provider` writes for a provider on the host |
+| Remove a target in no alias | `./setup.sh cli targets remove <t> --yes` |
+
+`./setup.sh secret <VAR>…` writes each variable in `.env` (mode 0600), the value typed hidden at a terminal or read
+from standard input, one line per variable, without one, then recreates the container once so the proxy reads it.
 
 ## Parameters
 

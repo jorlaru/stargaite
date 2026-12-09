@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -87,6 +88,7 @@ type UI struct {
 	front   Front
 	answers map[string]string
 	environ []string           // where a secret's flag finds its variable
+	in      io.Reader          // where a task reads values without a terminal; nil reads nothing
 	bare    map[string]bareUse // per ID: the first item a bare per-item value answered
 	steps   []Step             // the running task's table; nil outside a task
 	inTask  bool
@@ -117,6 +119,21 @@ func (u *UI) Asks() bool {
 func (u *UI) WithEnv(environ []string) *UI {
 	u.environ = environ
 	return u
+}
+
+// WithInput sets where a task reads values without a terminal, and returns u.
+func (u *UI) WithInput(in io.Reader) *UI {
+	u.in = in
+	return u
+}
+
+// Input is where a task reads values without a terminal: an empty reader
+// when none was set.
+func (u *UI) Input() io.Reader {
+	if u.in == nil {
+		return strings.NewReader("")
+	}
+	return u.in
 }
 
 // Given reports whether the flags answer q.

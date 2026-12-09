@@ -131,7 +131,7 @@ func keySaid(n, how string) string {
 
 // mayLose is the line said before keys create or keys rotate runs.
 func mayLose(n, how string) string {
-	return "if this stops before you store its secret, key " + n + " may be " + how + " without it: Change a key rotates it"
+	return "if this stops before you store its secret, key " + n + " may be " + how + " without it: ./setup.sh cli keys rotate " + n + " rotates it"
 }
 
 // example is T9's two lines for alias a on the plane at port.
@@ -189,7 +189,7 @@ func TestGiveKeyExists(t *testing.T) {
 	w, mock, _ := keyWorld(t, "mock/m")
 	w.must("keys", "create", "--model", "a", "--", "second")
 	res, out, err := w.givePlain(map[string]string{"alias": "a", "key-name": "second"})
-	if err != nil || res != "key second exists, and its secret cannot be shown again: no key made and no test call; Change a key rotates it" {
+	if err != nil || res != "key second exists, and its secret cannot be shown again: no key made and no test call; ./setup.sh cli keys rotate second rotates it" {
 		t.Fatalf("%q, %v\n%s", res, err, out)
 	}
 	if got := w.cli(); !slices.Equal(got, []string{"models list --json", "keys list --json"}) {
@@ -202,7 +202,7 @@ func TestGiveKeyExists(t *testing.T) {
 	// At a terminal, a name from the flag ends the run as well: never asked again.
 	s := &scripted{answers: map[string][]string{}}
 	res, err = w.giveKey(context.Background(), ui.New(s, map[string]string{"alias": "a", "key-name": "second"}))
-	if err != nil || res != "key second exists, and its secret cannot be shown again: no key made and no test call; Change a key rotates it" ||
+	if err != nil || res != "key second exists, and its secret cannot be shown again: no key made and no test call; ./setup.sh cli keys rotate second rotates it" ||
 		s.asks("key-name-again") {
 		t.Fatalf("at a terminal: %q, %v, asked %q\n%s", res, err, s.asked, s.output())
 	}
@@ -258,7 +258,7 @@ func TestGiveKeyAsked(t *testing.T) {
 
 func TestGiveKeyExistsAtTerminal(t *testing.T) {
 	const line = "key my-app exists, and its secret cannot be shown again"
-	const result = "No key made: Change a key rotates a key that exists."
+	const result = "No key made: ./setup.sh cli keys rotate <name> rotates a key that exists."
 	for _, again := range [][]string{{""}, {"my-app", "x", "y"}} {
 		w, mock, _ := keyWorld(t, "mock/m")
 		for _, n := range []string{"my-app", "x", "y"} {

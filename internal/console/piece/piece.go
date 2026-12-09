@@ -34,8 +34,7 @@ type Cursorer interface {
 	Cursor(width, height int) (x, y int)
 }
 
-// leaveOrQuit answers Esc (except at the home menu, which has no step) and
-// Ctrl-C, the keys every piece shares.
+// leaveOrQuit answers Esc and Ctrl-C, the keys every piece shares.
 func leaveOrQuit(q ui.Question, key string) *Answer {
 	switch {
 	case key == "ctrl+c":

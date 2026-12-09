@@ -37,7 +37,7 @@ type upgrading struct {
 // Nothing rolls back by itself, since a migration may be one-way: the way
 // back is said before the start. With rebuild, it builds the clone's own
 // version, fetching and merging nothing. At a terminal, the new console is
-// then exported and the session restarts on it (ErrReexec).
+// then exported, so the next ./setup.sh runs it at once.
 func Upgrade(ctx context.Context, u *ui.UI, px *proxy.Proxy, h *host.Host) (string, error) {
 	g := &upgrading{rebuild: u.Given(ui.Question{ID: "rebuild", Flag: "rebuild"}), u: u, px: px, h: h}
 	if err := ready(ctx, u, h, "check"); err != nil {
@@ -103,7 +103,7 @@ func Upgrade(ctx context.Context, u *ui.UI, px *proxy.Proxy, h *host.Host) (stri
 	case pressed(err):
 		err = errors.New("stopped")
 	case err == nil:
-		return res, ErrReexec
+		return res, nil
 	}
 	say(ctx, u, res)
 	return "", endWith(fmt.Errorf("the new version runs, but the new console was not exported (%s); ./setup.sh exports and starts it", err))

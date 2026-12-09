@@ -15,7 +15,7 @@ check still keeps them, named as kept ([#4](https://github.com/jorlaru/stargaite
 bash, the root rule and Docker with Compose and buildx, builds the console from the clone when it is missing or of
 another version, and starts it ([Install](../README.md#install)). The console's first run goes from the machine to a
 first answer under a step bar ([The first run](../README.md#the-first-run)), and its home offers every later change
-as a task picked from a list ([The home](../README.md#the-home)); each subcommand runs the same task by flags, without
+as a task picked from a list ([The home](../README.md#run-again)); each subcommand runs the same task by flags, without
 a terminal ([Scripts and agents](../README.md#scripts-and-agents)). Docker's buildx component is now needed, to build
 the console, and curl and jq no longer are; Open to the network makes its self-signed certificate itself, without
 openssl. Upgrade gains `--rebuild`, which rebuilds the clone's own version without fetching, and at a terminal the

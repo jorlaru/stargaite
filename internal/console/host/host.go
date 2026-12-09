@@ -33,6 +33,7 @@ const (
 type Host struct {
 	Dir         string
 	UID         int
+	Console     string        // the console's own version, which the status's first line shows; main sets it
 	bound       time.Duration // localBound
 	fetchBound  time.Duration // fetchBound
 	mergeBound  time.Duration // mergeBound
@@ -49,7 +50,7 @@ type Host struct {
 
 // New returns the clone at dir.
 func New(dir string) *Host {
-	h := &Host{Dir: dir, UID: os.Getuid(), bound: localBound, fetchBound: fetchBound, mergeBound: mergeBound, upBound: upBound,
+	h := &Host{Dir: dir, UID: os.Getuid(), Console: "dev", bound: localBound, fetchBound: fetchBound, mergeBound: mergeBound, upBound: upBound,
 		stopBound: stopBound, followBound: followBound, httpBound: httpBound}
 	h.ready.tries, h.ready.pause, h.ready.try, h.ready.bound = 120, time.Second, 2*time.Second, 120*time.Second
 	h.readyCheck = h.Ready

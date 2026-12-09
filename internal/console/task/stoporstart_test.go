@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,8 +11,6 @@ import (
 	"time"
 
 	"github.com/jorlaru/stargaite/internal/console/host"
-	"github.com/jorlaru/stargaite/internal/console/proxy"
-	"github.com/jorlaru/stargaite/internal/console/rules"
 	"github.com/jorlaru/stargaite/internal/console/ui"
 	"github.com/jorlaru/stargaite/internal/console/ui/plain"
 )
@@ -123,68 +120,4 @@ func TestStopOrStartAtTerminal(t *testing.T) {
 	if strings.Contains(m.dockerLog(), "compose stop") {
 		t.Errorf("docker log %q", m.dockerLog())
 	}
-}
-
-// TestHomeStopped: a stopped container is said stopped and Start is
-// suggested, with no CLI call; picking it starts the container without
-// asking what to do with it.
-func TestHomeStopped(t *testing.T) {
-	m := stopClone(t, psNone, psRuns)
-	var calls []string
-	px := proxy.New(cannedRunner(t, nil, &calls))
-	hm := readHome(context.Background(), px, m.h)
-	want := []rules.Suggestion{{Label: "Start the container: it is stopped", Task: "Stop or start", Presets: map[string]string{"action": "start"}}}
-	if hm.summary != "http://127.0.0.1:4000/v1: stopped · clone dev" || !slices.EqualFunc(hm.suggested, want, sameSuggestion) || len(calls) != 0 {
-		t.Fatalf("summary %q, suggested %+v, calls %q", hm.summary, hm.suggested, calls)
-	}
-
-	p := closedPort(t)
-	m.env("STARGAITE_PORT=" + p + "\n")
-	m.serveOnUp(p)
-	s := &scripted{answers: map[string][]string{"home": {"suggested:0"}}}
-	if err := Home(context.Background(), ui.New(homeFront{s}, nil), px, m.h, 15*time.Second); !errors.Is(err, ui.ErrQuit) {
-		t.Fatalf("Home: %v\n%s", err, s.output())
-	}
-	var ids []string
-	for _, q := range s.questions {
-		ids = append(ids, q.ID)
-	}
-	if !slices.Equal(ids, []string{"home", "home"}) || m.ups("--no-build") != 1 || len(calls) != 0 ||
-		!strings.Contains(s.output(), "starting the stopped container\nDone: the container is started and ready.\n") {
-		t.Errorf("asked %q, docker %q, calls %q\n%s", ids, m.dockerLog(), calls, s.output())
-	}
-}
-
-// TestHomeNotReady: a running container that is not ready is said not ready
-// and Restart is suggested, with no CLI call; picking it asks to confirm the
-// restart.
-func TestHomeNotReady(t *testing.T) {
-	m := stopClone(t, psRuns, psRuns)
-	p := closedPort(t)
-	m.env("STARGAITE_PORT=" + p + "\n")
-	var calls []string
-	px := proxy.New(cannedRunner(t, nil, &calls))
-	hm := readHome(context.Background(), px, m.h)
-	want := []rules.Suggestion{{Label: "Restart the container: it is not ready", Task: "Stop or start", Presets: map[string]string{"action": "restart"}}}
-	if hm.summary != "http://127.0.0.1:"+p+"/v1: not ready · clone dev" || !slices.EqualFunc(hm.suggested, want, sameSuggestion) || len(calls) != 0 {
-		t.Fatalf("summary %q, suggested %+v, calls %q", hm.summary, hm.suggested, calls)
-	}
-
-	s := &scripted{answers: map[string][]string{"home": {"suggested:0"}, "yes": {"no"}}}
-	if err := Home(context.Background(), ui.New(homeFront{s}, nil), px, m.h, 15*time.Second); !errors.Is(err, ui.ErrQuit) {
-		t.Fatalf("Home: %v\n%s", err, s.output())
-	}
-	var ids []string
-	for _, q := range s.questions {
-		ids = append(ids, q.ID)
-	}
-	if !slices.Equal(ids, []string{"home", "yes", "home"}) || strings.Contains(m.dockerLog(), "compose restart") || len(calls) != 0 ||
-		!strings.Contains(s.output(), restartText+"\nStop or start: stopped; nothing more was changed\n") {
-		t.Errorf("asked %q, docker %q, calls %q\n%s", ids, m.dockerLog(), calls, s.output())
-	}
-}
-
-// sameSuggestion compares two suggestions, their presets by content.
-func sameSuggestion(a, b rules.Suggestion) bool {
-	return a.Label == b.Label && a.Task == b.Task && maps.Equal(a.Presets, b.Presets)
 }

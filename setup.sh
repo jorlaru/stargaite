@@ -102,7 +102,7 @@ console() {
 	clone_version
 	[[ -x bin/stargaite-console ]] && have=$(timeout 10 bin/stargaite-console --version 2>/dev/null)
 	if [[ $have != "$STARGAITE_VERSION" || $have == dev || $have == *-dirty ]]; then
-		say "building the console, version $STARGAITE_VERSION, into bin/"
+		say "building the console, version $STARGAITE_VERSION, into bin/" >&2 # never in the output of cli
 		# --quiet: only a failure prints, on standard error.
 		VERSION=$STARGAITE_VERSION DOCKER_BUILDKIT=1 timeout --foreground -k 10 1200 \
 			docker build --quiet --build-arg VERSION --target console --output type=local,dest=bin . >/dev/null ||
@@ -114,9 +114,10 @@ console() {
 usage() {
 	printf '%s\n' "usage: ./setup.sh [subcommand] [flags]
 
-The bootstrap of the console: with no subcommand at a terminal, its home;
-a subcommand runs its task, guided at a terminal and by its flags without
-one, where a missing answer exits 2 naming its flag.
+The bootstrap of the console: with no subcommand, the status, or at a
+terminal before anything is set up, the first run; a subcommand runs its
+task, guided at a terminal and by its flags without one, where a missing
+answer exits 2 naming its flag.
 
 subcommands:
   install   the first run: this machine, then a provider, an alias with its
@@ -124,17 +125,19 @@ subcommands:
             answer; the default at a terminal before anything is set up
   provider  add providers and their keys; each key is checked for free before it is written
   alias     an alias toward a provider's model, with fallbacks from any provider (--fallback a/m,b/m);
+            on an alias that exists it adds fallbacks, at a terminal picked from a list;
             its new targets are checked first, each paid call counted and announced
   key       a client key for one or more aliases (--alias a,b; main), shown once, then a first answer
-  budget    a spending limit on the instance, an alias or a key; the prices
-            of the targets it reaches unpriced are asked first
-  telemetry traces to Langfuse or any OTLP endpoint, replacing what was set
-            whole, then telemetry test
+  status    what exists, what needs attention with the command that fixes it, and what
+            to do next; nothing paid; with --check, first whether the clone's upstream
+            has an upgrade
+  cli       the proxy's admin CLI in the container, its arguments unchanged:
+            ./setup.sh cli --help lists its commands
+  secret    <VAR>... writes variables in .env, each typed hidden at a terminal, or one
+            line each of standard input without one, then recreates the container once;
+            --unset removes them
   remote    publish the data plane beyond loopback, always with TLS: your
             certificate or a self-signed one; run again, it renews it
-  status    what exists: providers, aliases, keys, budgets, telemetry and both
-            versions; with --check, first whether the clone's upstream has
-            an upgrade
   logs      the container's last log lines; at a terminal it then follows them until Esc
   stop, start, restart
             the container; stop and restart need --yes without a terminal
@@ -175,25 +178,6 @@ install flags, which provider, alias and key take for their steps:
   --yes                     confirm a change that replaces something or
                             briefly interrupts traffic, without a terminal
 
-budget flags, with --yes to replace a budget:
-  --on <scope>              instance, alias:<name> or key:<name>
-  --limit-usd <usd>         the limit
-  --reset <interval>        daily, monthly or never (monthly)
-  --input-price <usd>, --output-price <usd>
-                            per million tokens, for each target it reaches
-                            unpriced; as of today
-  --reverify                check again the targets whose verification a
-                            price cleared, paid; otherwise only said
-
-telemetry flags, with --key-env, --replace, --allow-private-network and --yes:
-  --backend <b>             langfuse, otlp, or off to turn traces off
-  --endpoint <url>          the OTLP endpoint in full; for Langfuse,
-                            https://<host>/api/public/otel
-  --langfuse-public-env <VAR>, --langfuse-secret-env <VAR>
-                            the variables of this script's environment that
-                            hold Langfuse's keys; typed hidden otherwise
-  --header-name <name>      an OTLP header that carries a credential (none)
-
 remote flags, with --yes:
   --address <a,b>           IPv4 addresses of this host to publish on beside
                             127.0.0.1 (those published; none the first time)
@@ -210,9 +194,9 @@ upgrade flags, with --yes:
   --legacy-backup <file>    a copy made by hand, when the running version
                             predates backup -; the console says how to make it
 
-For what has no flag here (reorder an alias, see what it sends, change a
-provider or a key, see usage and cost, check everything): the guided console,
-or the stargaite command: docker compose exec -T stargaite /stargaite help"
+Everything else (change or remove a provider, an alias or a key, budgets,
+traces, usage and cost) is the admin CLI: ./setup.sh cli --help, and
+docs/reference.md, \"From the console to the CLI\"."
 }
 
 main() {
@@ -229,7 +213,7 @@ main() {
 		exit 0
 		;;
 	"") [[ -t 0 && -t 1 ]] || usage_error "no subcommand; ./setup.sh help lists them" ;;
-	install | provider | alias | key | budget | telemetry | remote | status | logs | stop | start | restart | backup | restore | uninstall | upgrade) ;;
+	install | provider | alias | key | status | cli | secret | remote | logs | stop | start | restart | backup | restore | uninstall | upgrade) ;;
 	*) usage_error "unknown subcommand \"$1\"; ./setup.sh help lists them" ;;
 	esac
 	if [[ ${BASH_SOURCE[0]} == */* ]]; then

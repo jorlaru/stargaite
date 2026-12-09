@@ -518,12 +518,16 @@ func fakeExport(args []string) int {
 func (st *state) export() string {
 	models, keys := map[string]any{}, map[string]any{}
 	for name, targets := range st.Models {
-		models[name] = map[string]any{"targets": targets}
+		models[name] = map[string]any{"targets": targets, "budget": st.budget("alias:" + name)}
 	}
 	for _, name := range st.Keys {
-		keys[name] = map[string]any{}
+		keys[name] = map[string]any{"models": []string{"main"}, "budget": st.budget("key:" + name)}
 	}
-	return encode(map[string]any{"version": 1, "providers": st.Providers, "models": models, "keys": keys})
+	settings := map[string]any{"budget": st.budget("instance")}
+	if e := st.Telemetry["otlp-endpoint"]; e != "" {
+		settings["telemetry"] = map[string]any{"otlp_endpoint": e}
+	}
+	return encode(map[string]any{"version": 1, "providers": st.Providers, "models": models, "keys": keys, "settings": settings})
 }
 
 // cliArgs splits the arguments after the command words: flags by name, each

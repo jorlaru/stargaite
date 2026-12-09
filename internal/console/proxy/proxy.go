@@ -92,19 +92,19 @@ func (p *Proxy) CallRefusable(ctx context.Context, reply Reply, words string, fl
 // an error that is not the admin API's own refusal says the secret may be
 // lost (design section 5), never quoting the answer.
 func (p *Proxy) NewSecret(ctx context.Context, words string, flags []string, name string) (string, []Finding, error) {
-	const lost = "key %s may have been made (or rotated); if so its secret is lost: Change a key rotates it"
+	const lost = "key %s may have been made (or rotated); if so its secret is lost: ./setup.sh cli keys rotate %[1]s rotates it"
 	out, code, err := p.call(ctx, words, flags, nil, name)
 	switch {
 	case err != nil:
-		return "", nil, fmt.Errorf("stargaite %s: %w: "+lost, words, err, name)
+		return "", nil, fmt.Errorf("stargaite %s: %w: %s", words, err, fmt.Sprintf(lost, name))
 	case code != 0 && answered(out):
 		return "", nil, failure(words, out, code)
 	case code != 0:
-		return "", nil, fmt.Errorf("%w: "+lost, failure(words, out, code), name)
+		return "", nil, fmt.Errorf("%w: %s", failure(words, out, code), fmt.Sprintf(lost, name))
 	}
 	var reply KeyChange
 	if decode(words, out, &reply) != nil || reply.Secrets[name] == "" {
-		return "", nil, fmt.Errorf("stargaite %s: the answer was not understood, so the new secret of key %s is lost: Change a key rotates it (%s)", words, name, stale)
+		return "", nil, fmt.Errorf("stargaite %s: the answer was not understood, so the new secret of key %s is lost: ./setup.sh cli keys rotate %s rotates it (%s)", words, name, name, stale)
 	}
 	return reply.Secrets[name], reply.Findings, nil
 }

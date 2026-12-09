@@ -3,7 +3,7 @@ package task
 import (
 	"context"
 	"errors"
-	"maps"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -65,7 +65,7 @@ func FirstRun(ctx context.Context, u *ui.UI, px *proxy.Proxy, h *host.Host) (str
 	}
 	run := toRun(u, rules.Missing(f))
 	if len(run) == 0 {
-		return "Nothing is missing: a provider whose key resolves, an alias and a key exist; the home's tasks change them.", nil
+		return "Nothing is missing: a provider whose key resolves, an alias and a key exist; ./setup.sh shows what exists and what to do next.", nil
 	}
 	var res string
 	for i, s := range run {
@@ -121,7 +121,7 @@ func toRun(u *ui.UI, missing []string) []stage {
 	return out
 }
 
-// facts is what the home and the first run judge, from export and validate.
+// facts is what the status and the first run judge, from export and validate.
 func facts(export proxy.ExportReply, validate proxy.Change) rules.Facts {
 	aliases := map[string]int{}
 	for n, m := range export.Models {
@@ -129,46 +129,7 @@ func facts(export proxy.ExportReply, validate proxy.Change) rules.Facts {
 	}
 	f := rules.Facts{Providers: len(export.Providers), Keys: len(export.Keys), Aliases: aliases,
 		Unresolved: unresolved(validate.Findings), Uncapped: export.Settings.Budget == nil}
-	f.Unverified = unverified(export, validate.Findings, f.Unresolved)
 	return f
-}
-
-// unverified is, per provider whose credential resolves and none of whose
-// chat targets is checked (each one validate's target_unverified), the
-// first alias by name that holds the first of them an alias holds, "" none.
-func unverified(export proxy.ExportReply, findings []proxy.Finding, unresolved map[string]string) map[string]string {
-	never := map[string]bool{}
-	for _, f := range findings {
-		if id, ok := strings.CutPrefix(f.Resource, "targets/"); ok && f.Code == "target_unverified" {
-			never[id] = true
-		}
-	}
-	out, checked := map[string]string{}, map[string]bool{}
-	for _, id := range slices.Sorted(maps.Keys(export.Targets)) {
-		p, _, _ := strings.Cut(id, "/")
-		_, bad := unresolved[p]
-		switch {
-		case export.Targets[id].Kind != "chat" || bad:
-		case !never[id]:
-			checked[p] = true
-		case out[p] == "":
-			out[p] = holder(export, id)
-		}
-	}
-	for p := range checked {
-		delete(out, p)
-	}
-	return out
-}
-
-// holder is the first alias by name whose targets hold target, "" none.
-func holder(export proxy.ExportReply, target string) string {
-	for _, a := range slices.Sorted(maps.Keys(export.Models)) {
-		if slices.Contains(export.Models[a].Targets, target) {
-			return a
-		}
-	}
-	return ""
 }
 
 // readFacts reads export and validate, concurrently, and judges them.
@@ -181,4 +142,42 @@ func readFacts(ctx context.Context, px *proxy.Proxy) (rules.Facts, error) {
 		return rules.Facts{}, err
 	}
 	return facts(export, validate), nil
+}
+
+// read is one CLI read: its words and the reply it decodes into.
+type read struct {
+	words string
+	reply proxy.Reply
+}
+
+// readAll makes each read on its own goroutine and returns once all have
+// returned: the error of the first, in order, that failed. A panic in a read
+// is its error.
+func readAll(ctx context.Context, px *proxy.Proxy, reads ...read) error {
+	errs := make([]chan error, len(reads))
+	for i, r := range reads {
+		errs[i] = make(chan error, 1)
+		ui.Go(func() { errs[i] <- px.Call(ctx, r.reply, r.words, nil) },
+			func(v any) { errs[i] <- fmt.Errorf("stargaite %s: %v", r.words, v) })
+	}
+	var first error
+	for _, c := range errs {
+		if err := <-c; first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+// unresolved is, per provider, the variable its credential names that does
+// not resolve: validate's credential_unresolved findings on
+// providers/<name>, whose message starts with it (internal/config/validate.go).
+func unresolved(findings []proxy.Finding) map[string]string {
+	out := map[string]string{}
+	for _, f := range findings {
+		if p, ok := strings.CutPrefix(f.Resource, "providers/"); ok && f.Code == "credential_unresolved" {
+			out[p], _, _ = strings.Cut(f.Message, " ")
+		}
+	}
+	return out
 }

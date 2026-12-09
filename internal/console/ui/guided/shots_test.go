@@ -238,19 +238,3 @@ func TestShotsFirstRun(t *testing.T) {
 }
 
 // TestShotsHome: the home after a first run, as a reader sees it at 80x24.
-func TestShotsHome(t *testing.T) {
-	h := start(t)
-	tp := &tap{Front: h.front}
-	w, port, srvURL := planeWorld(t)
-	w.must(t, "providers", "add", "acme", "--protocol", "openai", "--base-url", srvURL, "--allow-private-network", "--billing", "none")
-	w.must(t, "targets", "add", "--kind", "chat", "--", "acme/gpt-4.1-mini")
-	w.must(t, "models", "add", "main", "--target", "acme/gpt-4.1-mini")
-	w.must(t, "keys", "create", "my-app", "--model", "main")
-	done := make(chan error, 1)
-	go func() { done <- task.Home(h.ctx, ui.New(tp, nil), w.proxy(), w.h, 15*time.Second) }()
-	f := h.waitShown("What do you want to do?")
-	h.waitOutput(": ready · proxy ")
-	pport := strings.TrimPrefix(srvURL, "http://127.0.0.1:")
-	shot(t, "home", screen(fixed(tp.said(), port, pport), fixed([]string{f.Content}, port, pport)[0]))
-	quitHome(t, h, done)
-}

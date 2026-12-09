@@ -58,6 +58,26 @@ func (h *Host) CLI(ctx context.Context, args []string, stdin io.Reader, stdout, 
 	return h.run(ctx, nil, stdin, stdout, stderr, "docker", argv...)
 }
 
+// CLIExec is the path of docker and the whole argv that runs the proxy's
+// CLI with args in its container, as CLI does, with a terminal when tty:
+// what ./setup.sh cli execs (phase-8 design section 3.1).
+func (h *Host) CLIExec(args []string, tty bool) (string, []string, error) {
+	admin, err := h.AdminEnv()
+	if err != nil {
+		return "", nil, err
+	}
+	path, err := exec.LookPath("docker")
+	if err != nil {
+		return "", nil, err
+	}
+	argv := []string{"docker", "compose", "exec"}
+	if !tty {
+		argv = append(argv, "-T")
+	}
+	argv = append(append(argv, admin...), "stargaite", "/stargaite")
+	return path, append(argv, args...), nil
+}
+
 // Display runs name in the clone and hands say each line of its standard
 // output and standard error, as they come, from the goroutine os/exec copies
 // them on while the caller waits. A line naming .env is cut after its line

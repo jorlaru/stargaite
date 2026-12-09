@@ -8,10 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jorlaru/stargaite/internal/console/host"
-	"github.com/jorlaru/stargaite/internal/console/proxy"
 	"github.com/jorlaru/stargaite/internal/console/ui"
 	"github.com/jorlaru/stargaite/internal/console/ui/plain"
 )
@@ -123,24 +121,4 @@ func TestUninstallFlags(t *testing.T) {
 		t.Errorf("down fails: %v, docker log %q", err, m.dockerLog())
 	}
 	m.keptWhole()
-}
-
-// TestHomeEndsAfterUninstall: Uninstall from the home ends the session, its
-// result said once, with no second read of what exists.
-func TestHomeEndsAfterUninstall(t *testing.T) {
-	m := uninstallClone(t, ":", ":")
-	p := closedPort(t)
-	m.env("STARGAITE_PORT=" + p + "\n")
-	servePlane(t, p)
-	var calls []string
-	reads := homeReads() // a provider, an alias and a key: the home asks, the first run does not open
-	reads["export --json"] = reply{out: `{"version":1,"providers":{"p":{}},"models":{"a":{"targets":["p/m"]}},"keys":{"k":{}}}`}
-	s := &scripted{answers: map[string][]string{"home": {"Uninstall"}, "yes": {"yes"}}}
-	err := Home(context.Background(), ui.New(homeFront{s}, nil), proxy.New(serial(cannedRunner(t, reads, &calls))), m.h, 15*time.Second)
-	if !errors.Is(err, ErrEnd) {
-		t.Fatalf("Home: %v\n%s", err, s.output())
-	}
-	if len(s.homes()) != 1 || len(calls) != 3 || strings.Count(s.output(), "Done: uninstalled; ./setup.sh installs again on the kept volume.\n") != 1 {
-		t.Errorf("%d home picks, CLI calls %q\n%s", len(s.homes()), calls, s.output())
-	}
 }

@@ -127,23 +127,6 @@ func (tm *terminal) waitFor(s string, n int) {
 	}
 }
 
-// pressUntil writes key every half second until s has been written n
-// times: a key that comes while no question is asked is dropped, and the
-// frame that asks again may equal the last one drawn, which is not drawn
-// again, so nothing on screen says when the question is back.
-func (tm *terminal) pressUntil(key, s string, n int) {
-	tm.t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); strings.Count(tm.output(), s) < n; {
-		if time.Now().After(deadline) {
-			tm.t.Fatalf("%q not written %d times:\n%q", s, n, tm.output())
-		}
-		tm.write(key)
-		for next := time.Now().Add(500 * time.Millisecond); time.Now().Before(next) && strings.Count(tm.output(), s) < n; {
-			time.Sleep(10 * time.Millisecond)
-		}
-	}
-}
-
 func (tm *terminal) write(s string) {
 	tm.t.Helper()
 	if _, err := io.WriteString(tm.master, s); err != nil {
@@ -173,13 +156,19 @@ func (tm *terminal) exit() (int, *unix.Termios) {
 	return tm.cmd.ProcessState.ExitCode(), after
 }
 
-// restored checks that the console left the terminal as it found it.
-func (tm *terminal) restored(after *unix.Termios) {
+// kept checks that the terminal's modes are as the console found them.
+func (tm *terminal) kept(after *unix.Termios) {
 	tm.t.Helper()
 	b := tm.before
 	if b.Iflag != after.Iflag || b.Oflag != after.Oflag || b.Lflag != after.Lflag || b.Cflag != after.Cflag {
 		tm.t.Fatalf("termios before %+v, after %+v", *b, *after)
 	}
+}
+
+// restored checks that the guided front left the terminal as it found it.
+func (tm *terminal) restored(after *unix.Termios) {
+	tm.t.Helper()
+	tm.kept(after)
 	out := tm.output()
 	on := strings.LastIndex(out, "\x1b[?2004h")
 	if on < 0 || !strings.Contains(out[on:], "\x1b[?2004l") || !strings.Contains(out[on:], "\x1b[?25h") {
@@ -193,12 +182,31 @@ func (tm *terminal) restored(after *unix.Termios) {
 	}
 }
 
-const home = "What do you want to do?"
+// asks is the first question of alias at a terminal: a guided screen that
+// waits for the reader, reached with aliasFake on a clone of its own.
+const asks = "a name for the alias"
+
+// aliasFake answers alias's reads: a running container and alias main.
+const aliasFake = `case "$*" in
+"compose ps -q") echo c0ffee ;;
+"compose exec -T stargaite /stargaite models list --json") echo '{"models":[{"name":"main","targets":["openai/gpt-b"]}]}' ;;
+*) exit 9 ;;
+esac
+`
+
+// atAsks starts alias at a terminal on a clone of its own, with the fake
+// docker body, and waits for its first question.
+func atAsks(t *testing.T, body string) (*terminal, string) {
+	t.Helper()
+	env, log := fake(t, body)
+	bin, _, _ := ownClone(t, nil)
+	tm := onTerminalAt(t, bin, env, "alias")
+	tm.waitFor(asks, 1)
+	return tm, log
+}
 
 func TestRestoreAfterCtrlC(t *testing.T) {
-	env, _ := fake(t, replies)
-	tm := onTerminal(t, env)
-	tm.waitFor(home, 1)
+	tm, _ := atAsks(t, aliasFake)
 	tm.write("\x03")
 	code, after := tm.exit()
 	if code != 130 {
@@ -208,9 +216,7 @@ func TestRestoreAfterCtrlC(t *testing.T) {
 }
 
 func restoreAfterSignal(t *testing.T, sig syscall.Signal, want int) {
-	env, _ := fake(t, replies)
-	tm := onTerminal(t, env)
-	tm.waitFor(home, 1)
+	tm, _ := atAsks(t, aliasFake)
 	if err := tm.cmd.Process.Signal(sig); err != nil {
 		t.Fatal(err)
 	}
@@ -227,10 +233,8 @@ func TestRestoreAfterSIGHUP(t *testing.T) { restoreAfterSignal(t, syscall.SIGHUP
 
 // Ctrl-C while a task works: the command gets SIGINT, the console exits 130.
 func TestGuidedCtrlCWhileWorking(t *testing.T) {
-	env, log := fake(t, hang)
-	tm := onTerminal(t, env)
-	tm.waitFor(home, 1)
-	tm.write("See what\r")
+	tm, log := atAsks(t, hang)
+	tm.write("\r") // alias main: the alias list is read next, and hangs
 	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(readLog(t, log), "compose exec"); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("compose exec never ran; log %q", readLog(t, log))
@@ -246,33 +250,48 @@ func TestGuidedCtrlCWhileWorking(t *testing.T) {
 	tm.restored(after)
 }
 
-func TestGuidedSeeWhatExists(t *testing.T) {
-	env, _ := fake(t, replies)
-	tm := onTerminal(t, env)
-	tm.waitFor(home, 1)
-	tm.write("See what\r")
-	tm.waitFor("version: v1.2.3 running, dev in this clone", 1)
-	tm.waitFor("provider acme: credential resolved", 1)
-	tm.pressUntil("See what\r", "version: v1.2.3 running, dev in this clone", 2) // back at home: picking it runs it again
-	tm.write("\x03")
-	if code, after := tm.exit(); code != 130 {
-		t.Fatalf("exit %d; want 130", code)
-	} else {
-		tm.restored(after)
+// setUp is replies with a key: everything is set up.
+var setUp = strings.Replace(replies, `"keys":{}`, `"keys":{"app":{"models":["main"]}}`, 1)
+
+// With no subcommand at a terminal, once everything is set up: the status,
+// printed as plain lines, never drawn by the guided front.
+func TestDefaultIsStatusAtTerminal(t *testing.T) {
+	env, _ := fake(t, setUp)
+	bin, _, port := ownClone(t, nil)
+	tm := onTerminalAt(t, bin, env)
+	code, after := tm.exit()
+	out := tm.output()
+	if code != 0 || !strings.Contains(out, "StargAIte v1.2.3 · running · http://127.0.0.1:"+port+"/v1 · console v-test") ||
+		!strings.Contains(out, "  Keys       app (main)\r\n") || strings.Contains(out, "\x1b[?2004h") {
+		t.Fatalf("exit %d:\n%q", code, out)
 	}
+	tm.kept(after)
 }
 
-func TestGuidedTaskError(t *testing.T) {
-	env, _ := fake(t, "case \"$*\" in \"compose ps -q\") echo c0ffee ;; *) exit 1 ;; esac\n")
-	tm := onTerminal(t, env)
-	tm.waitFor(home, 1)
-	tm.write("See what\r")
-	tm.waitFor("See what exists: stargaite version: failed with exit 1", 1)
-	tm.pressUntil("See what\r", "See what exists: stargaite version: failed with exit 1", 2) // back at home
+// With no subcommand at a terminal, while no key exists: the status is not
+// printed; the first run starts, guided, at its first missing step.
+func TestDefaultIsFirstRunAtTerminal(t *testing.T) {
+	bin, env, _, _ := keyClone(t, http.StatusOK, chatBody, firstCLI)
+	tm := onTerminalAt(t, bin, env)
+	tm.waitFor("Which aliases may it call?", 1)
 	tm.write("\x03")
-	if code, _ := tm.exit(); code != 130 {
-		t.Fatalf("exit %d; want 130", code)
+	code, after := tm.exit()
+	if out := tm.output(); code != 130 || strings.Contains(out, "Providers ") {
+		t.Fatalf("exit %d:\n%q", code, out)
 	}
+	tm.restored(after)
+}
+
+// A task that fails at a terminal: the terminal is restored, then why is
+// said on standard error, exit 1.
+func TestGuidedTaskError(t *testing.T) {
+	tm, _ := atAsks(t, "case \"$*\" in \"compose ps -q\") echo c0ffee ;; *) exit 1 ;; esac\n")
+	tm.write("\r")
+	code, after := tm.exit()
+	if tail := tailAfterRestore(tm.output()); code != 1 || !strings.Contains(tail, "stargaite models list: failed with exit 1") {
+		t.Fatalf("exit %d; after the terminal was restored:\n%q", code, tail)
+	}
+	tm.restored(after)
 }
 
 func TestTeaTraceRefused(t *testing.T) {
@@ -298,26 +317,26 @@ func TestTeaTraceRefused(t *testing.T) {
 	}
 }
 
-// A subcommand at a terminal runs its task in the guided front.
-func TestStatusAtTerminalIsGuided(t *testing.T) {
+// status at a terminal prints plain lines: it never asks.
+func TestStatusAtTerminalIsPlain(t *testing.T) {
 	env, _ := fake(t, replies)
-	tm := onTerminal(t, env, "status")
-	tm.waitFor("version: v1.2.3 running", 1)
+	bin, _, _ := ownClone(t, nil)
+	tm := onTerminalAt(t, bin, env, "status")
 	code, after := tm.exit()
-	if code != 0 || !strings.Contains(tm.output(), "\x1b[?2004h") {
-		t.Fatalf("exit %d, or not drawn by the guided front:\n%q", code, tm.output())
+	if out := tm.output(); code != 0 || !strings.Contains(out, "StargAIte v1.2.3 · running") || strings.Contains(out, "\x1b[?2004h") {
+		t.Fatalf("exit %d, or drawn by the guided front:\n%q", code, out)
 	}
-	tm.restored(after)
+	tm.kept(after)
 }
 
 func TestChildHasNoTerminal(t *testing.T) {
 	env, log := fake(t, `case "$*" in
-"compose ps -q") if (: </dev/tty) 2>/dev/null; then echo tty >> "$FAKE_LOG"; else echo no-tty >> "$FAKE_LOG"; fi ;;
+"compose ps -q"|"compose ps -a -q") if (: </dev/tty) 2>/dev/null; then echo tty >> "$FAKE_LOG"; else echo no-tty >> "$FAKE_LOG"; fi ;;
 *) exit 9 ;;
 esac
 `)
 	tm := onTerminal(t, env, "status")
-	tm.waitFor("no container runs", 1)
+	tm.waitFor("not installed", 1)
 	if code, _ := tm.exit(); code != 0 {
 		t.Fatalf("exit %d\n%q", code, tm.output())
 	}
@@ -428,8 +447,9 @@ func TestProviderEscLeaves(t *testing.T) {
 func halfTerminal(t *testing.T, inOnTTY bool) (int, string) {
 	t.Helper()
 	env, _ := fake(t, replies)
+	bin, _, _ := ownClone(t, nil)
 	m, s := openPTY(t)
-	cmd := exec.Command(console, "status")
+	cmd := exec.Command(bin, "status")
 	cmd.Env = append(env, "TERM=xterm-256color")
 	var pipe bytes.Buffer
 	if inOnTTY {
@@ -463,14 +483,14 @@ func halfTerminal(t *testing.T, inOnTTY bool) (int, string) {
 func TestStatusHalfTerminalIsPlain(t *testing.T) {
 	for _, inOnTTY := range []bool{true, false} {
 		code, out := halfTerminal(t, inOnTTY)
-		if code != 0 || !strings.Contains(out, "version: v1.2.3 running, dev in this clone") || strings.Contains(out, "\x1b[?2004h") {
+		if code != 0 || !strings.Contains(out, "StargAIte v1.2.3 · running") || strings.Contains(out, "\x1b[?2004h") {
 			t.Fatalf("standard input on the terminal %v: exit %d\n%q", inOnTTY, code, out)
 		}
 	}
 }
 
 // alias at a terminal asks the alias's name first: one that exists is kept,
-// with no other question and no other CLI call.
+// a fallback offered and declined, with no other CLI call.
 func TestAliasKeptAtTerminal(t *testing.T) {
 	env, log := fake(t, `case "$*" in
 "compose ps -q") echo c0ffee ;;
@@ -482,8 +502,12 @@ esac
 	tm := onTerminalAt(t, bin, env, "alias")
 	tm.waitFor("a name for the alias", 1)
 	tm.write("\r")
+	tm.waitFor("Add a fallback to it?", 1)
+	tm.write("\x1b[B") // the cursor goes from Yes to No
+	time.Sleep(200 * time.Millisecond)
+	tm.write("\r")
 	code, after := tm.exit()
-	if code != 0 || !strings.Contains(tm.output(), "alias main exists, toward openai/gpt-b; kept") {
+	if code != 0 || !strings.Contains(tm.output(), "alias main exists, toward openai/gpt-b; kept: ./setup.sh cli models set main changes it") {
 		t.Fatalf("exit %d:\n%q", code, tm.output())
 	}
 	tm.restored(after)
@@ -562,7 +586,7 @@ esac
 	tm.waitFor("another name, or Enter to make no key", 1)
 	tm.write("\r")
 	code, after := tm.exit()
-	if code != 0 || !strings.Contains(tm.output(), "No key made: Change a key rotates a key that exists.") {
+	if code != 0 || !strings.Contains(tm.output(), "No key made: ./setup.sh cli keys rotate <name> rotates a key that exists.") {
 		t.Fatalf("exit %d:\n%q", code, tm.output())
 	}
 	tm.restored(after)
@@ -667,7 +691,7 @@ func TestKeyCtrlCDuringCreate(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	tm.write("\x03")
 	code, after := tm.exit()
-	if code != 130 || !strings.Contains(tm.output(), "if this stops before you store its secret, key my-app may be made without it: Change a key rotates it") {
+	if code != 130 || !strings.Contains(tm.output(), "if this stops before you store its secret, key my-app may be made without it: ./setup.sh cli keys rotate my-app rotates it") {
 		t.Fatalf("exit %d:\n%q", code, tm.output())
 	}
 	tm.restored(after)
@@ -900,8 +924,7 @@ func TestLogsEscAtTerminal(t *testing.T) {
 	}
 }
 
-// uninstallFake answers Uninstall over a stopped container (the home then
-// reads nothing from the proxy).
+// uninstallFake answers Uninstall over a stopped container.
 const uninstallFake = `case "$*" in
 "compose ps -q") ;;
 "compose ps -a -q") echo c0ffee ;;
@@ -913,21 +936,16 @@ const uninstallFake = `case "$*" in
 esac
 `
 
-// uninstall at a terminal, as a subcommand and from the home, each on a
-// clone of its own (it removes the console it runs): confirmed, it removes
-// the console and exits 0, the session ended, never back at the home.
+// uninstall at a terminal, on a clone of its own (it removes the console it
+// runs): confirmed, it removes the console and exits 0.
 func TestUninstallAtTerminal(t *testing.T) {
 	if os.Getenv("STARGAITE_E2E_TREE") != "" {
 		t.Skip("STARGAITE_E2E_TREE is set: uninstall would remove the tree's own console")
 	}
-	for _, args := range [][]string{{"uninstall"}, nil} {
+	for _, args := range [][]string{{"uninstall"}} {
 		env, log := fake(t, uninstallFake)
 		bin, _, _ := ownClone(t, nil)
 		tm := onTerminalAt(t, bin, env, args...)
-		if args == nil {
-			tm.waitFor(home, 1)
-			tm.write("Uninstall\r")
-		}
 		tm.waitFor("continue?", 1)
 		tm.write("\x1b[A") // the cursor goes from No to Yes
 		time.Sleep(200 * time.Millisecond)
@@ -935,7 +953,7 @@ func TestUninstallAtTerminal(t *testing.T) {
 		code, after := tm.exit()
 		out := tm.output()
 		if code != 0 || !strings.Contains(out, "Done: uninstalled; ./setup.sh installs again on the kept volume.") ||
-			strings.Contains(out, "\nstargaite-console: ") || strings.Count(out, home) > 1 {
+			strings.Contains(out, "\nstargaite-console: ") {
 			t.Fatalf("%q: exit %d:\n%q", args, code, out)
 		}
 		tm.restored(after)
@@ -1069,18 +1087,16 @@ const putBackFake = `case "$*" in
 esac
 `
 
-// Ctrl-C or SIGTERM while the copy is put back, as a subcommand and from
-// the home: the put-back and the start run to their end, and how they ended
+// Ctrl-C or SIGTERM while the copy is put back: the put-back and the start run to their end, and how they ended
 // is printed on standard error once the terminal is restored.
 func TestRestoreOutcomeAfterQuit(t *testing.T) {
 	ctrlC := func(tm *terminal) { tm.write("\x03") }
 	sigterm := func(tm *terminal) { _ = tm.cmd.Process.Signal(syscall.SIGTERM) }
 	for _, c := range []struct {
 		name     string
-		viaHome  bool
 		end      func(*terminal)
 		wantCode int
-	}{{"Ctrl-C", false, ctrlC, 130}, {"Ctrl-C from the home", true, ctrlC, 130}, {"SIGTERM", false, sigterm, 143}} {
+	}{{"Ctrl-C", ctrlC, 130}, {"SIGTERM", sigterm, 143}} {
 		t.Run(c.name, func(t *testing.T) {
 			env, log := fake(t, putBackFake)
 			bin, dir, _ := ownClone(t, nil)
@@ -1090,23 +1106,7 @@ func TestRestoreOutcomeAfterQuit(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "backups", "a.db"), []byte("SQLite format 3\x00 x"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			args := []string{"restore", "--from", "backups/a.db"}
-			if c.viaHome {
-				args = nil
-			}
-			tm := onTerminalAt(t, bin, env, args...)
-			if c.viaHome {
-				tm.waitFor(home, 1)
-				tm.write("Back up or restore\r")
-				tm.waitFor("Back up or restore?", 1)
-				time.Sleep(300 * time.Millisecond)
-				tm.write("\x1b[B") // from back up to restore
-				time.Sleep(200 * time.Millisecond)
-				tm.write("\r")
-				tm.waitFor("Which copy?", 1)
-				time.Sleep(300 * time.Millisecond)
-				tm.write("\r")
-			}
+			tm := onTerminalAt(t, bin, env, "restore", "--from", "backups/a.db")
 			tm.waitFor("continue?", 1)
 			tm.write("\x1b[A") // the cursor goes from No to Yes
 			time.Sleep(200 * time.Millisecond)
@@ -1130,7 +1130,7 @@ func TestRestoreOutcomeAfterQuit(t *testing.T) {
 // rebuildClone is a clone of its own made a git repository at a commit
 // tagged v-new, and a fake docker that keeps the running version (v-old
 // until compose build stores v-new and compose up starts it) and answers
-// the home's reads and a Rebuild, whose export writes bin/stargaite-console
+// the status's reads and a Rebuild, whose export writes bin/stargaite-console
 // as a shell script of the given mode that prints "REEXEC <pid> <argc>
 // <marker> <stty -g>" to the terminal and to <state>/reexec, then exits 7.
 // It returns the console, the environment (real git after the fake on
@@ -1150,7 +1150,7 @@ func rebuildClone(t *testing.T, mode string) (bin string, env []string, log, sta
 		}
 	}
 	state = t.TempDir()
-	newConsole := "#!/bin/sh\nline=\"REEXEC $$ $# $" + reexecMarker + " $(stty -g)\"\necho \"$line\"\necho \"$line\" >'" + state + "/reexec'\nexit 7\n"
+	newConsole := "#!/bin/sh\nline=\"REEXEC $$ $# $STARGAITE_CONSOLE_REEXEC $(stty -g)\"\necho \"$line\"\necho \"$line\" >'" + state + "/reexec'\nexit 7\n"
 	if err := errors.Join(os.WriteFile(filepath.Join(state, "running"), []byte("v-old\n"), 0o644),
 		os.WriteFile(filepath.Join(state, "new"), []byte(newConsole), 0o644)); err != nil {
 		t.Fatal(err)
@@ -1180,63 +1180,12 @@ func rebuildClone(t *testing.T, mode string) (bin string, env []string, log, sta
 	return bin, env, log, state
 }
 
-// rebuildAtHome picks the home's Rebuild and confirms it.
-func rebuildAtHome(tm *terminal) {
-	tm.waitFor("Rebuild to this clone's version", 1)
-	time.Sleep(300 * time.Millisecond)
-	tm.write("Rebuild\r")
-	tm.waitFor("continue?", 1)
-	tm.write("\x1b[A") // the cursor goes from No to Yes
-	time.Sleep(200 * time.Millisecond)
-	tm.write("\r")
-}
-
-// After a Rebuild from the home, the console exports the new console and
-// execs it once, in the same process, with no arguments and the marker,
-// the terminal restored before the new console's first byte.
-func TestReexecAfterRebuild(t *testing.T) {
-	bin, env, _, state := rebuildClone(t, "0755")
-	tm := onTerminalAt(t, bin, env)
-	pid := tm.cmd.Process.Pid
-	rebuildAtHome(tm)
-	code, after := tm.exit()
-	tm.restored(after)
-	out := tm.output()
-	got, err := os.ReadFile(filepath.Join(state, "reexec"))
-	f := strings.Fields(string(got))
-	if code != 7 || err != nil || len(f) < 5 || f[0] != "REEXEC" || f[1] != strconv.Itoa(pid) || f[2] != "0" || f[3] != "1" {
-		t.Fatalf("exit %d, the new console wrote %q (%v); want REEXEC %d 0 1\n%q", code, got, err, pid, out)
-	}
-	at := strings.Index(out, "REEXEC ")
-	for _, seq := range []string{"\x1b[?2004l", "\x1b[?25h", "\x1b[<1u", "rebuilt: "} {
-		if i := strings.LastIndex(out[:max(at, 0)], seq); i < 0 || strings.Contains(out[at:], seq) {
-			t.Errorf("%q is not written before the new console's first byte (%d, at %d):\n%q", seq, i, at, out)
-		}
-	}
-}
-
-// A new console that cannot be executed: E2, exit 1, the terminal restored.
-func TestReexecExecFails(t *testing.T) {
-	bin, env, _, state := rebuildClone(t, "0644")
-	tm := onTerminalAt(t, bin, env)
-	rebuildAtHome(tm)
-	code, after := tm.exit()
-	tm.restored(after)
-	out := tm.output()
-	tail := out[strings.LastIndex(out, "\x1b[?2004l"):]
-	if code != 1 || !strings.Contains(tail, "stargaite-console: the new console did not start: ") || !strings.Contains(tail, "; ./setup.sh starts it") {
-		t.Fatalf("exit %d; after the terminal was restored:\n%q", code, tail)
-	}
-	if _, err := os.Stat(filepath.Join(state, "reexec")); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("the new console ran: %v", err)
-	}
-}
-
 // A Ctrl-C typed before the console starts, on a terminal already raw so
-// that it waits as a byte, is flushed: the home opens and the console runs
-// on (TestFlushInput proves the ioctl).
+// that it waits as a byte, is flushed: the first question opens and the
+// console runs on (TestFlushInput proves the ioctl).
 func TestFlushAtStart(t *testing.T) {
-	bin, env, _, _ := rebuildClone(t, "0755")
+	env, _ := fake(t, aliasFake)
+	bin, _, _ := ownClone(t, nil)
 	m, s := openPTY(t)
 	tio, err := unix.IoctlGetTermios(int(s.Fd()), unix.TCGETS)
 	if err != nil {
@@ -1250,8 +1199,8 @@ func TestFlushAtStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(100 * time.Millisecond)
-	tm := startOn(t, m, s, bin, env)
-	tm.waitFor(home, 1)
+	tm := startOn(t, m, s, bin, env, "alias")
+	tm.waitFor(asks, 1)
 	time.Sleep(500 * time.Millisecond)
 	select {
 	case <-tm.waited:
@@ -1285,18 +1234,15 @@ func editFake(t *testing.T, log, old, new string) {
 // tailAfterRestore is what the console wrote once it restored the terminal.
 func tailAfterRestore(out string) string { return out[max(strings.LastIndex(out, "\x1b[?2004l"), 0):] }
 
-// Ctrl-C during Rebuild's backup, the image's name already the new build's,
-// from the home and from the subcommand: how to return is printed once the
+// Ctrl-C during Rebuild's backup, the image's name already the new build's:
+// how to return is printed once the
 // terminal is restored, and nothing is started.
 func TestRebuildCtrlCDuringBackup(t *testing.T) {
-	for name, args := range map[string][]string{"home": nil, "subcommand": {"upgrade", "--rebuild", "--yes"}} {
+	for name, args := range map[string][]string{"subcommand": {"upgrade", "--rebuild", "--yes"}} {
 		t.Run(name, func(t *testing.T) {
 			bin, env, log, _ := rebuildClone(t, "0755")
 			editFake(t, log, `backup - --json") printf`, `backup - --json") /bin/sleep 5; printf`)
 			tm := onTerminalAt(t, bin, env, args...)
-			if args == nil {
-				rebuildAtHome(tm)
-			}
 			tm.waitFor("backing up the store to", 1)
 			time.Sleep(500 * time.Millisecond)
 			tm.write("\x03")
@@ -1316,37 +1262,5 @@ func TestRebuildCtrlCDuringBackup(t *testing.T) {
 
 // E1 through main: a session restarted once already says so and exits 0,
 // starting nothing.
-func TestReexecMarkerSet(t *testing.T) {
-	bin, env, _, state := rebuildClone(t, "0755")
-	tm := onTerminalAt(t, bin, append(env, reexecMarker+"=1"))
-	rebuildAtHome(tm)
-	code, after := tm.exit()
-	tm.restored(after)
-	tail := tailAfterRestore(tm.output())
-	if code != 0 || !strings.Contains(tail, "stargaite-console: the console was restarted once in this session; ./setup.sh starts the new one") {
-		t.Fatalf("exit %d; after the terminal was restored:\n%q", code, tail)
-	}
-	if _, err := os.Stat(filepath.Join(state, "reexec")); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("the new console ran: %v", err)
-	}
-}
-
 // V14 through main: an export that fails after the rebuild says the result,
 // then exits 1 with why, starting nothing.
-func TestRebuildExportFails(t *testing.T) {
-	bin, env, log, state := rebuildClone(t, "0755")
-	editFake(t, log, `/bin/cp "$S/new" bin/.new &&`, `exit 1; /bin/cp "$S/new" bin/.new &&`)
-	tm := onTerminalAt(t, bin, env)
-	rebuildAtHome(tm)
-	code, after := tm.exit()
-	tm.restored(after)
-	out := tm.output()
-	tail := tailAfterRestore(out)
-	if code != 1 || !strings.Contains(tail, "stargaite-console: the new version runs, but the new console was not exported (") ||
-		!strings.Contains(out[:len(out)-len(tail)], "rebuilt: ") {
-		t.Fatalf("exit %d:\n%q", code, out)
-	}
-	if _, err := os.Stat(filepath.Join(state, "reexec")); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("the new console ran: %v", err)
-	}
-}

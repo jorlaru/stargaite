@@ -179,7 +179,7 @@ func TestRowsWellFormed(t *testing.T) {
 			t.Errorf("%s: two rows", w.Code)
 		}
 		seen[w.Code] = true
-		if !slices.Contains([]string{"", "recreate", "check", "everything"}, w.Held) {
+		if !slices.Contains([]string{"", "recreate", "check", "status"}, w.Held) {
 			t.Errorf("%s: held until %q", w.Code, w.Held)
 		}
 		if w.Words != "" && (strings.Count(w.Words, "%") != 1 || !strings.Contains(w.Words, "%s")) {
@@ -192,7 +192,7 @@ func TestRowsWellFormed(t *testing.T) {
 	}
 	if held["credential_unresolved"] != "recreate" || held["target_unverified"] != "check" || held["url_unresolved"] != "" ||
 		held["unpriced"] != "" || held["no_fallback_prices"] != "" || held["effort_dropped"] != "" ||
-		held["reasoning_undeclared"] != "everything" {
+		held["reasoning_undeclared"] != "status" {
 		t.Errorf("held = %v", held)
 	}
 	for code, words := range c60Words {
@@ -211,19 +211,19 @@ func TestRowsWellFormed(t *testing.T) {
 // c60Words are the words of the warnings Make an alias, Change an alias and
 // Change a provider can raise.
 var c60Words = map[string]string{
-	"target_unverified":  "%s is not checked yet: Make an alias or Change an alias checks it, after stating its paid calls",
-	"unpriced":           "%s has no prices, so no budget counts its spend; a budget that reaches it asks them",
+	"target_unverified":  "%s is not checked yet",
+	"unpriced":           "%s has no prices, so no budget counts its spend",
 	"no_fallback_prices": "%s has no prices: its cost is the provider's own report, and a call without one counts nothing",
 	"effort_dropped":     "%s: the alias's effort is not sent toward a target whose reasoning dialect is none",
-	"unknown_alias":      "%s names an alias that does not exist: its calls to that alias get an error: Change a key sets the aliases it may call",
+	"unknown_alias":      "%s names an alias that does not exist: its calls to that alias get an error",
 }
 
 // TestPlain: a row with words says them with the resource's name; any other
 // code says the CLI's own message and where to find it again.
 func TestPlain(t *testing.T) {
 	for code, words := range map[string]string{
-		"target_unverified":  "target a is not checked yet: Make an alias or Change an alias checks it, after stating its paid calls",
-		"unpriced":           "target a has no prices, so no budget counts its spend; a budget that reaches it asks them",
+		"target_unverified":  "target a is not checked yet",
+		"unpriced":           "target a has no prices, so no budget counts its spend",
 		"no_fallback_prices": "target a has no prices: its cost is the provider's own report, and a call without one counts nothing",
 		"effort_dropped":     "target a: the alias's effort is not sent toward a target whose reasoning dialect is none",
 	} {
@@ -232,7 +232,7 @@ func TestPlain(t *testing.T) {
 		}
 	}
 	for code, words := range map[string]string{
-		"unknown_alias": "key k names an alias that does not exist: its calls to that alias get an error: Change a key sets the aliases it may call",
+		"unknown_alias": "key k names an alias that does not exist: its calls to that alias get an error",
 	} {
 		if got := Plain(code, "keys/k", "x"); got != words {
 			t.Errorf("%s: %q, want %q", code, got, words)
@@ -242,7 +242,7 @@ func TestPlain(t *testing.T) {
 	if got := Plain("url_unresolved", "providers/acme", "x"); got != want {
 		t.Errorf("url_unresolved: %q, want %q", got, want)
 	}
-	want = "provider acme: its key is not in the container yet: Add providers writes it to .env and recreates the container"
+	want = "provider acme: its key is not in the container yet"
 	if got := Plain("credential_unresolved", "providers/acme", "x"); got != want {
 		t.Errorf("credential_unresolved: %q, want %q", got, want)
 	}
@@ -299,50 +299,25 @@ func TestShellWord(t *testing.T) {
 }
 
 func TestCommand(t *testing.T) {
-	pricing := "targets set p/m --pricing input_per_million=<usd>,output_per_million=<usd>,as_of=<YYYY-MM-DD>"
-	for _, tc := range []struct{ code, resource, want string }{
-		{"reasoning_undeclared", "targets/p/m", "targets set p/m --level <level> --can-disable=<true|false>, one --level per level it takes"},
-		{"unpriced", "targets/p/m", pricing},
-		{"no_fallback_prices", "targets/p/m", pricing},
-		{"effort_dropped", "targets/p/m", ""},
-		{"never_heard_of", "targets/p/m", ""},
-		{"unpriced", "providers/p", ""},
-		{"unpriced", "targets/p/a;b'c$(x)", "targets set 'p/a;b'\\''c$(x)' --pricing input_per_million=<usd>,output_per_million=<usd>,as_of=<YYYY-MM-DD>"},
-		{"unpriced", "targets/p/A-z_0.9:@+=", "targets set p/A-z_0.9:@+= --pricing input_per_million=<usd>,output_per_million=<usd>,as_of=<YYYY-MM-DD>"},
+	pricing := "./setup.sh cli targets set p/m --pricing input_per_million=<usd>,output_per_million=<usd>,as_of=<YYYY-MM-DD>"
+	for _, tc := range []struct{ code, resource, message, want string }{
+		{"reasoning_undeclared", "targets/p/m", "", "./setup.sh cli targets set p/m --level <level> --can-disable=<true|false>, one --level per level it takes"},
+		{"unpriced", "targets/p/m", "", pricing},
+		{"no_fallback_prices", "targets/p/m", "", pricing},
+		{"target_unverified", "targets/p/m", "", "./setup.sh cli targets verify p/m --max-output-tokens 64"},
+		{"credential_unresolved", "providers/p", "P_KEY is not set", "./setup.sh provider --provider p --replace"},
+		{"credential_unresolved", "settings", "LF_PK is not set", "./setup.sh secret LF_PK"},
+		{"unknown_alias", "keys/k", "", "./setup.sh cli keys set k --model <alias>, one --model per alias it may call"},
+		{"effort_dropped", "models/a", "", "./setup.sh cli models explain a"},
+		{"endpoint_unservable", "models/a", "", "./setup.sh cli models explain a"},
+		{"effort_dropped", "targets/p/m", "", ""},
+		{"never_heard_of", "targets/p/m", "", ""},
+		{"unpriced", "providers/p", "", ""},
+		{"url_unresolved", "providers/p", "", ""},
+		{"unpriced", "targets/p/a;b'c$(x)", "", "./setup.sh cli targets set 'p/a;b'\\''c$(x)' --pricing input_per_million=<usd>,output_per_million=<usd>,as_of=<YYYY-MM-DD>"},
 	} {
-		if got := Command(tc.code, tc.resource); got != tc.want {
+		if got := Command(tc.code, tc.resource, tc.message); got != tc.want {
 			t.Errorf("Command(%s, %s) = %q, want %q", tc.code, tc.resource, got, tc.want)
-		}
-	}
-}
-
-// TestFix: the task and presets that fix a finding; false for one no task
-// fixes.
-func TestFix(t *testing.T) {
-	for _, tc := range []struct {
-		code, resource, alias string
-		task                  string
-		presets               map[string]string
-	}{
-		{"credential_unresolved", "providers/p", "", "Change a provider", map[string]string{"provider": "p", "change": "key"}},
-		{"credential_unresolved", "settings", "", "Send traces", nil},
-		{"target_unverified", "targets/p/m", "a", "Make an alias", map[string]string{"alias": "a", "unverified": "yes"}},
-		{"unknown_alias", "keys/k", "", "Change a key", map[string]string{"key": "k", "change": "aliases"}},
-		{"effort_dropped", "models/a", "", "Change an alias", map[string]string{"alias": "a", "change": "effort"}},
-		{"endpoint_unservable", "models/a", "", "Change an alias", map[string]string{"alias": "a"}},
-	} {
-		s, ok := Fix(tc.code, tc.resource, tc.alias)
-		if !ok || s.Task != tc.task || !maps.Equal(s.Presets, tc.presets) || (s.Presets == nil) != (tc.presets == nil) {
-			t.Errorf("Fix(%s, %s, %q) = %+v, %v; want %s %v", tc.code, tc.resource, tc.alias, s, ok, tc.task, tc.presets)
-		}
-	}
-	for _, tc := range []struct{ code, resource string }{
-		{"target_unverified", "targets/p/m"}, {"credential_unresolved", "keys/k"}, {"unpriced", "targets/p/m"},
-		{"no_fallback_prices", "targets/p/m"}, {"reasoning_undeclared", "targets/p/m"}, {"url_unresolved", "providers/p"},
-		{"unknown_provider", "targets/p/m"}, {"quota_beyond_retention", "keys/k"},
-	} {
-		if s, ok := Fix(tc.code, tc.resource, ""); ok {
-			t.Errorf("Fix(%s, %s) = %+v, want none", tc.code, tc.resource, s)
 		}
 	}
 }

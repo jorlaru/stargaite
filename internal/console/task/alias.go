@@ -742,7 +742,7 @@ func (r *run) explain(ctx context.Context, n string) error {
 // check when checked: it has passed by now.
 func (r *run) warn(ctx context.Context, findings []proxy.Finding, checked bool, resources ...string) {
 	for _, f := range findings {
-		if w, ok := rules.Lookup(f.Code); slices.Contains(resources, f.Resource) && (!checked || !ok || w.Held != "check") && w.Held != "everything" {
+		if w, ok := rules.Lookup(f.Code); slices.Contains(resources, f.Resource) && (!checked || !ok || w.Held != "check") && w.Held != "status" {
 			say(ctx, r.u, rules.Plain(f.Code, f.Resource, f.Message))
 		}
 	}
@@ -762,14 +762,6 @@ func positive(a string) error {
 		return errors.New("a whole number above 0 is needed")
 	}
 	return nil
-}
-
-// positiveOrEmpty is positive, or empty for none.
-func positiveOrEmpty(a string) error {
-	if a == "" {
-		return nil
-	}
-	return positive(a)
 }
 
 // isUSD refuses an answer that is not a number of USD, 0 or more.

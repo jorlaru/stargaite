@@ -28,7 +28,7 @@ import (
 const resolving = "MINIMAX_PLAN_API_KEY"
 
 // f1 is the first run's result at a terminal when nothing is missing.
-const f1 = "Nothing is missing: a provider whose key resolves, an alias and a key exist; the home's tasks change them."
+const f1 = "Nothing is missing: a provider whose key resolves, an alias and a key exist; ./setup.sh shows what exists and what to do next."
 
 // eight is the first run's bar.
 var eight = []string{"machine", "provider", "alias", "model", "fallbacks", "check", "key", "first answer"}
@@ -361,7 +361,7 @@ func TestFirstRunFlagsAgain(t *testing.T) {
 	}
 	was, chats, seen := len(f.cli()), f.chats(), len(f.front.seen())
 	res, out, err := f.firstPlain(f.fullFlags())
-	const t14 = "key app exists, and its secret cannot be shown again: no key made and no test call; Change a key rotates it"
+	const t14 = "key app exists, and its secret cannot be shown again: no key made and no test call; ./setup.sh cli keys rotate app rotates it"
 	if err != nil || res != t14 {
 		t.Fatalf("again: %q, %v\n%s", res, err, out)
 	}
@@ -369,7 +369,7 @@ func TestFirstRunFlagsAgain(t *testing.T) {
 		t.Errorf("again: CLI calls %q, %d more mock calls, %d more plane requests", got, f.chats()-chats, len(f.front.seen())-seen)
 	}
 	hasLines(t, out, "the container runs; kept", "provider acme exists; kept", resolving+" is in .env; kept",
-		"alias main exists, toward acme/m; kept: Change an alias changes it")
+		"alias main exists, toward acme/m; kept: ./setup.sh cli models set main changes it")
 	if secretLine.MatchString(out) {
 		t.Errorf("again: a secret was printed:\n%s", out)
 	}
@@ -412,7 +412,7 @@ func TestFirstRunUnresolvedOnly(t *testing.T) {
 	f.must("keys", "create", "--model", "main", "--", "app")
 	r := record(map[string][]string{"provider": {leave}})
 	res, err := f.first(ui.New(r, nil))
-	if !errors.Is(err, ui.ErrLeave) || taskLine("First run", res, err) != "Left First run." {
+	if !errors.Is(err, ui.ErrLeave) || res != "" {
 		t.Fatalf("%q, %v\n%s", res, err, r.output())
 	}
 	atBar(t, question(t, r.questions, "Which providers do you want to add?"), 1)

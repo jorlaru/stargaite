@@ -259,62 +259,14 @@ func TestGuidedMakeAliasKept(t *testing.T) {
 	done := w.run(h, "Make an alias", nil)
 	h.waitShown("a name for the alias")
 	h.enter()
-	if r := ended(t, done, 5*time.Second); r.err != nil || r.res != "alias main exists, toward mock/m; kept: Change an alias changes it" {
+	h.waitShown("Add a fallback to it?")
+	h.p.Send(key(tea.KeyDown))
+	h.waitShown("> No")
+	h.enter()
+	if r := ended(t, done, 5*time.Second); r.err != nil || r.res != "alias main exists, toward mock/m; kept: ./setup.sh cli models set main changes it" {
 		t.Fatalf("%+v", r)
 	}
 	if got := w.cli(); !slices.Equal(got, []string{"models list --json"}) {
 		t.Errorf("CLI calls %q", got)
-	}
-}
-
-func TestGuidedChangeAliasReorder(t *testing.T) {
-	h := start(t)
-	w := newAliasWorld(t)
-	for _, id := range []string{"mock/m", "mock2/m"} {
-		w.must(t, "targets", "add", "--kind", "chat", "--", id)
-	}
-	w.must(t, "models", "add", "--target", "mock/m", "--target", "mock2/m", "--", "a")
-	done := w.run(h, "Change an alias", nil)
-	h.waitShown("Which alias?")
-	h.enter()
-	h.waitShown("What do you want to change?")
-	h.choose("reorder")
-	h.waitShown("Which target moves?")
-	h.choose("mock2")
-	h.waitShown("To which place?")
-	h.choose("first")
-	if r := ended(t, done, 5*time.Second); r.err != nil || r.res != "Done: alias a toward mock2/m, mock/m." {
-		t.Fatalf("%+v", r)
-	}
-	if !slices.Contains(w.cli(), "models set --json --target mock2/m --target mock/m -- a") {
-		t.Errorf("CLI calls %q", w.cli())
-	}
-}
-
-func TestGuidedChangeProviderTimeout(t *testing.T) {
-	h := start(t)
-	w := newAliasWorld(t)
-	w.must(t, "targets", "add", "--kind", "chat", "--", "mock/m")
-	w.must(t, "targets", "verify", "--", "mock/m")
-	before := len(w.mock.Calls())
-	done := w.run(h, "Change a provider", nil)
-	h.waitShown("Which provider?")
-	h.choose("mock")
-	h.waitShown("What do you want to change?")
-	h.choose("timeout")
-	h.waitShown("the longest one call to mock may take")
-	h.choose("9")
-	h.waitShown("1 target(s) must be checked again: 1 paid call(s)")
-	shown := time.Now()
-	h.p.Send(key(tea.KeyDown))
-	h.waitShown("> Not now")
-	time.Sleep(time.Until(shown.Add(450 * time.Millisecond)))
-	h.enter()
-	if r := ended(t, done, 5*time.Second); r.err != nil || r.res != "Done: mock, timeout 9 s." {
-		t.Fatalf("%+v", r)
-	}
-	h.waitOutput("1 target(s) left unchecked: mock/m")
-	if n := len(w.mock.Calls()) - before; n != 0 {
-		t.Errorf("%d mock calls, want 0", n)
 	}
 }

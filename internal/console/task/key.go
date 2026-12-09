@@ -13,7 +13,7 @@ import (
 	"github.com/jorlaru/stargaite/internal/console/ui"
 )
 
-// The steps Give an app or agent its key and Change a key share: the keys
+// The steps of Give an app or agent its key, the first run's too: the keys
 // read, the aliases a key may call, and the hand-over of a new secret.
 
 // listKeys reads the client keys.
@@ -80,7 +80,7 @@ func (r *run) tryAlias(aliases []string) (alias string, n int, ok bool) {
 // terminal's history however the run ends: Ctrl-C or a signal here ends the
 // program before an error is said, and the reveal can end the same way.
 func (r *run) newSecret(ctx context.Context, words string, flags []string, name, how string) (string, error) {
-	say(ctx, r.u, "if this stops before you store its secret, key "+name+" may be "+how+" without it: Change a key rotates it")
+	say(ctx, r.u, "if this stops before you store its secret, key "+name+" may be "+how+" without it: ./setup.sh cli keys rotate "+name+" rotates it")
 	secret, findings, err := r.px.NewSecret(ctx, words, flags, name)
 	if err != nil {
 		return "", err

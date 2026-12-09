@@ -1,8 +1,9 @@
-// Command stargaite-console is the guided console of a StargAIte clone
-// (docs/design/phase-7.md): at a terminal it asks what to do and walks
-// through it; without one, a subcommand does the same work from flags. It
-// runs on the host, beside compose.yaml, and reaches the proxy only through
-// its CLI in the container.
+// Command stargaite-console is the console of a StargAIte clone
+// (docs/design/phase-7.md, phase-8.md): with no subcommand it prints the
+// status, or at a terminal before anything is set up starts the first run;
+// a subcommand walks through its task at a terminal, and runs from its
+// flags without one. It runs on the host, beside compose.yaml, and reaches
+// the proxy only through its CLI in the container.
 package main
 
 import (
@@ -13,7 +14,6 @@ import (
 	"maps"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -49,11 +49,8 @@ const (
 // ended or a signal came: a command's process group gets 10 s to stop.
 const sessionBound = 12 * time.Second
 
-// homeBound is how long the home reads what exists before each pick.
-const homeBound = 15 * time.Second
-
-const usage = `usage: stargaite-console [install | provider | alias | key | budget | telemetry | remote | status | logs | stop | start | restart | backup | restore | uninstall | upgrade | help] [flags] [--version]
-At a terminal with no subcommand: the guided console.
+const usage = `usage: stargaite-console [install | provider | alias | key | status | cli | secret | remote | logs | stop | start | restart | backup | restore | uninstall | upgrade | help] [flags] [--version]
+At a terminal with no subcommand: the status, or the first run while nothing is set up.
   install   the first run: this machine, then a provider, an alias with its fallbacks and a key, each kept when it
             exists, ending with one test call; at a terminal it starts at the first missing step
             --port <n> (4000), and the flags of provider, alias and key
@@ -63,7 +60,7 @@ At a terminal with no subcommand: the guided console.
             --base-url <url>   --protocol <openai|anthropic>   --api-key-env <VAR|none>
             --key-env <VAR> or <name=VAR,…>   names the variable that holds a key
             --replace   --allow-private-network   --yes
-  alias     an alias toward a provider's model, kept when it exists; with --fallback it gets fallbacks
+  alias     an alias toward a provider's model; on an alias that exists it adds fallbacks (at a terminal, picked)
             --alias <name> (main)   --provider <name>   --model <id>   --fallback <provider/model,…>
             --effort <level>   --max-output-tokens <n>   --input-price <usd>   --output-price <usd>   --reverify
             and, when --provider is not added yet, provider's flags
@@ -71,12 +68,11 @@ At a terminal with no subcommand: the guided console.
   key       a client key for one or more aliases, shown once, then one test call through the first
             --alias <a,b> (main)   --key-name <name> (my-app)   --rpm-limit <n> (60)
             the test call is announced first: up to one paid call per target of that alias, capped at 256 output tokens, never retried
-  budget    a spending cap on the instance, an alias or a key; the prices the proxy says it needs are asked first
-            --on <instance|alias:<name>|key:<name>>   --limit-usd <usd>   --reset <daily|monthly|never> (monthly)
-            --input-price <usd>   --output-price <usd>   --yes replaces a cap   --reverify checks again what a price cleared
-  telemetry traces to Langfuse or any OTLP endpoint, replacing what was set whole, then one test span (free)
-            --backend <langfuse|otlp|off>   --endpoint <url>   --langfuse-public-env <VAR>   --langfuse-secret-env <VAR>
-            --header-name <name>   --key-env <VAR>   --replace   --allow-private-network   --yes
+  status    what exists, what needs attention with the command for each, and what to do next; nothing paid
+            --check first says whether the clone's upstream has an upgrade (one git fetch)
+  cli       the proxy's admin CLI in the container, its arguments unchanged: cli --help lists its commands
+  secret    <VAR>… writes variables in .env, each typed hidden, or one line each of standard input without a
+            terminal, then recreates the container once   --unset removes them
   remote    publish the data plane beyond loopback, always with TLS: your certificate or a self-signed one; run again, it renews it
             --address <a,b>   --tls <own|self-signed>   --tls-cert <file>   --tls-key <file>   --tls-name <name>   --tls-ca <file>   --yes
   logs      the container's last 100 log lines; at a terminal it then follows them until Esc, an hour at most
@@ -89,9 +85,8 @@ At a terminal with no subcommand: the guided console.
             and tls/ are kept, and the commands that remove them printed   --yes
   upgrade   fast-forward this clone to its upstream and rebuild, keeping the previous image and taking a backup just before the new version starts, then checking it; it prints the way back
             --rebuild rebuilds this clone's version, without fetching   --legacy-backup <file>   --yes
-  status    what exists: providers, aliases, targets without an alias, keys, budgets, telemetry and both versions; --check first says whether the clone's upstream has an upgrade (one git fetch)
-For what has no flag here (reorder an alias, see what it sends, change a provider or a key, see usage and cost, check everything):
-the guided console, or the stargaite command: docker compose exec -T stargaite /stargaite help
+Everything else (change or remove a provider, an alias or a key, budgets, traces, usage and cost) is the admin
+CLI: cli --help, and docs/reference.md, "From the console to the CLI".
 `
 
 func main() {
@@ -114,7 +109,7 @@ func run(args, environ []string, stdin, stdout, stderr *os.File) int {
 	if len(args) > 0 {
 		sub = args[0]
 	}
-	// A subcommand is one the menu declares.
+	// A subcommand is one the menu declares, or cli.
 	menu := task.Menu()
 	i := slices.IndexFunc(menu, func(e task.Entry) bool { return e.Sub == sub })
 	known := sub != "" && i >= 0
@@ -125,11 +120,11 @@ func run(args, environ []string, stdin, stdout, stderr *os.File) int {
 		return exitOK
 	case sub == "" && !guided:
 		return fail(exitUsage, "no subcommand; stargaite-console help lists them")
-	case sub != "" && !known:
+	case sub != "" && sub != "cli" && !known:
 		return fail(exitUsage, "unknown subcommand %q; stargaite-console help lists them", ui.OneLine(sub))
 	}
-	var only *task.Entry // the subcommand's entry; nil runs the home menu
-	var answers map[string]string
+	only := &task.Entry{Label: "Status", Sub: "status", Run: task.Status} // with no subcommand
+	answers := map[string]string{"default": "yes"}
 	if known {
 		only = &menu[i]
 		var err error
@@ -145,7 +140,20 @@ func run(args, environ []string, stdin, stdout, stderr *os.File) int {
 	if err != nil {
 		return fail(exitFail, "%s", ui.OneLine(err.Error()))
 	}
-	if guided {
+	if sub == "cli" {
+		// The CLI takes the process, its terminal and exit code (phase-8
+		// design section 3.1).
+		path, argv, err := h.CLIExec(args[1:], guided)
+		if err == nil {
+			err = os.Chdir(h.Dir)
+		}
+		if err == nil {
+			err = syscall.Exec(path, argv, environ)
+		}
+		return fail(exitFail, "the admin CLI did not start: %s", ui.OneLine(err.Error()))
+	}
+	h.Console = version
+	if guided { // the first run may start from the status, guided
 		for _, v := range []string{"TEA_TRACE", "TEA_DEBUG"} {
 			if set(environ, v) {
 				return fail(exitFail, "%s is set: the console would write every byte it draws to a file, a client key included; unset it", v)
@@ -171,43 +179,23 @@ func run(args, environ []string, stdin, stdout, stderr *os.File) int {
 
 	var e ending
 	px := proxy.New(h.CLI)
-	if guided {
-		e = guidedSession(root, cancel, px, h, environ, answers, only, stdin, stdout, stderr)
-	} else { // without a terminal there is a subcommand: checked above
-		e = plainSession(root, *only, ui.New(plain.New(stdout), answers).WithEnv(environ), px, h, stderr)
+	if guided && only.Steps != nil { // the status never asks: it prints, at a terminal too
+		e = guidedSession(root, cancel, px, h, environ, answers, *only, stdin, stdout, stderr)
+	} else {
+		u := ui.New(plain.New(stdout), answers).WithEnv(environ)
+		if !term.IsTerminal(stdin.Fd()) { // a value typed at a terminal is never read in plain lines: it would echo
+			u = u.WithInput(stdin)
+		}
+		e = plainSession(root, *only, u, px, h, stderr)
+	}
+	if e.firstRun { // with no subcommand at a terminal, nothing set up
+		install := menu[slices.IndexFunc(menu, func(e task.Entry) bool { return e.Sub == "install" })]
+		e = guidedSession(root, cancel, px, h, environ, map[string]string{}, install, stdin, stdout, stderr)
 	}
 	if s, ok := got.Load().(os.Signal); ok {
 		e.signal = s
 	}
-	switch exec, line := restartDecision(e, environ); {
-	case line != "":
-		return fail(exitOK, "%s", line)
-	case exec:
-		// The program has quit and restored the terminal: the new console
-		// takes this process, its pid and terminal, with the marker.
-		signal.Stop(sigs)
-		path := filepath.Join(h.Dir, "bin", "stargaite-console")
-		err := syscall.Exec(path, []string{path}, append(slices.Clone(environ), reexecMarker+"=1"))
-		return fail(exitFail, "the new console did not start: %s; ./setup.sh starts it", ui.OneLine(err.Error()))
-	}
 	return e.code()
-}
-
-// reexecMarker is set in the new console's environment: it restarts once.
-const reexecMarker = "STARGAITE_CONSOLE_REEXEC"
-
-// restartDecision is whether to start the new console: only when the
-// session asked for it and ended cleanly, within its bound, with no signal,
-// Ctrl-C or panic, and only once per session (the marker); with the marker,
-// line says why it does not.
-func restartDecision(e ending, environ []string) (exec bool, line string) {
-	switch {
-	case !e.restart || !e.ended || e.signal != nil || e.panicked || e.interrupted || e.session != exitOK:
-		return false, ""
-	case set(environ, reexecMarker):
-		return false, "the console was restarted once in this session; ./setup.sh starts the new one"
-	}
-	return true, ""
 }
 
 // ending is what decides the exit code.
@@ -217,7 +205,7 @@ type ending struct {
 	interrupted bool // Ctrl-C in guided mode
 	ended       bool // the session returned within sessionBound
 	session     int  // its code
-	restart     bool // the session asked to start the new console (task.ErrReexec)
+	firstRun    bool // the status found nothing set up (task.ErrNotSetUp)
 }
 
 // code is the first that applies: a signal's, a panic's, Ctrl-C's, the
@@ -242,13 +230,17 @@ func (e ending) code() int {
 
 // parseFlags reads a subcommand's flags into answers keyed by flag name:
 // --name value or --name=value for one of e.Flags, --name for one of
-// e.Bools, whose answer is "yes". The last one given wins. e.Preset's
-// answers are added after them.
+// e.Bools, whose answer is "yes". The last one given wins. Other arguments
+// answer e.Args, joined by commas, when it is set. e.Preset's answers are
+// added after them.
 func parseFlags(e task.Entry, args []string) (map[string]string, error) {
 	answers := map[string]string{}
 	for i := 0; i < len(args); i++ {
 		name, value, hasValue := strings.Cut(strings.TrimPrefix(args[i], "--"), "=")
 		switch {
+		case !strings.HasPrefix(args[i], "--") && e.Args != "":
+			answers[e.Args] = strings.Trim(answers[e.Args]+","+args[i], ",")
+			continue
 		case !strings.HasPrefix(args[i], "--"):
 			return nil, fmt.Errorf("unexpected argument: %s", args[i])
 		case slices.Contains(e.Bools, name) && hasValue:
@@ -275,7 +267,7 @@ func parseFlags(e task.Entry, args []string) (map[string]string, error) {
 // task says so and is a failure; a task that ends the session succeeds.
 func runOne(root context.Context, u *ui.UI, entry task.Entry, px *proxy.Proxy, h *host.Host) (int, error) {
 	res, err := u.Run(root, entry.Steps, func(ctx context.Context) (string, error) { return entry.Run(ctx, u, px, h) })
-	if err == task.ErrEnd || errors.Is(err, task.ErrReexec) { // a subcommand ends with its status: no restart
+	if err == task.ErrEnd {
 		err = nil
 	}
 	var usageErr *ui.UsageError
@@ -306,8 +298,13 @@ func plainSession(root context.Context, entry task.Entry, u *ui.UI, px *proxy.Pr
 		e        ending
 		panicked atomic.Bool
 	)
+	var firstRun atomic.Bool
 	session := func() int {
 		code, err := runOne(root, u, entry, px, h)
+		if errors.Is(err, task.ErrNotSetUp) {
+			firstRun.Store(true)
+			return exitOK
+		}
 		if err != nil {
 			_, _ = fmt.Fprintf(stderr, "stargaite-console: %s\n", ui.OneLine(err.Error()))
 		}
@@ -321,52 +318,31 @@ func plainSession(root context.Context, entry task.Entry, u *ui.UI, px *proxy.Pr
 		e.session, e.ended = await(done, sessionBound, stderr)
 	}
 	e.panicked = panicked.Load()
+	e.firstRun = firstRun.Load() && e.ended && root.Err() == nil
 	return e
 }
 
 // guidedSession runs the program and, on the session goroutine, the entry
-// only with the flags' answers, or with none the home (task.Home): read what
-// exists, pick a task, run it, say how it ended, again, until Ctrl-C or a
-// task that ends the session.
+// with the flags' answers.
 func guidedSession(root context.Context, cancel context.CancelFunc, px *proxy.Proxy, h *host.Host,
-	environ []string, answers map[string]string, only *task.Entry, stdin, stdout, stderr *os.File) ending {
+	environ []string, answers map[string]string, entry task.Entry, stdin, stdout, stderr *os.File) ending {
 	var (
 		e        ending
 		panicked atomic.Bool
-		restart  atomic.Bool
 		failure  error // an error that ended the session, printed after the program
 	)
-	_ = flushInput(int(stdin.Fd())) // keys typed before the console starts open nothing (design section 3)
+	_ = flushInput(int(stdin.Fd())) // keys typed before the console starts open nothing (phase-7 design section 3)
 	opts := append(guided.Options(root, environ), tea.WithInput(stdin), tea.WithOutput(stdout))
 	p := tea.NewProgram(guided.NewModel(version), opts...)
 	front := guided.NewFront(p)
 	u := ui.New(front, answers).WithEnv(environ)
 	session := func() int {
 		defer front.Done()
-		if only != nil {
-			code, err := runOne(root, u, *only, px, h)
-			if err != nil && (root.Err() == nil || task.PrintAfter(err)) {
-				failure = err
-			}
-			return code
+		code, err := runOne(root, u, entry, px, h)
+		if err != nil && (root.Err() == nil || task.PrintAfter(err)) {
+			failure = err
 		}
-		err := task.Home(root, u, px, h, homeBound)
-		switch {
-		case errors.Is(err, ui.ErrQuit):
-			if task.PrintAfter(err) {
-				failure = err
-			}
-			return exitINT
-		case errors.Is(err, task.ErrReexec):
-			restart.Store(true)
-			return exitOK
-		case err == task.ErrEnd:
-			return exitOK
-		case root.Err() != nil:
-			return exitFail
-		}
-		failure = err
-		return exitFail
+		return code
 	}
 	done := supervise(session, func() { panicked.Store(true); p.Kill() }, stderr)
 	final, err := p.Run()
@@ -377,7 +353,6 @@ func guidedSession(root context.Context, cancel context.CancelFunc, px *proxy.Pr
 		e.interrupted = m.Interrupted()
 	}
 	e.panicked = panicked.Load() || errors.Is(err, tea.ErrProgramPanic)
-	e.restart = restart.Load()
 	switch {
 	case err != nil && !stopped && !e.panicked: // the terminal could not be set up or read
 		_, _ = fmt.Fprintf(stderr, "stargaite-console: %s\n", ui.OneLine(err.Error()))

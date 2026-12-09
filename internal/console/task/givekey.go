@@ -79,7 +79,7 @@ func (r *run) giveKey(ctx context.Context) (string, error) {
 func (r *run) keyName(ctx context.Context) (name, ended string, err error) {
 	q := ui.Question{ID: "key-name", Flag: "key-name", Step: "name", Prompt: "a name for the key", Default: "my-app", HasDefault: true, Check: nonEmpty}
 	again := ui.Question{ID: "key-name-again", Step: "name", Prompt: "another name, or Enter to make no key", HasDefault: true}
-	const noKey = "No key made: Change a key rotates a key that exists."
+	const noKey = "No key made: ./setup.sh cli keys rotate <name> rotates a key that exists."
 	name, err = r.u.Text(ctx, q)
 	for asked := 0; err == nil; asked++ {
 		_, listed := r.key(name)
@@ -87,7 +87,7 @@ func (r *run) keyName(ctx context.Context) (name, ended string, err error) {
 		case !listed:
 			return name, "", nil
 		case r.u.Given(q) || !r.u.Asks():
-			return "", "key " + name + " exists, and its secret cannot be shown again: no key made and no test call; Change a key rotates it", nil
+			return "", "key " + name + " exists, and its secret cannot be shown again: no key made and no test call; ./setup.sh cli keys rotate " + name + " rotates it", nil
 		}
 		say(ctx, r.u, "key "+name+" exists, and its secret cannot be shown again")
 		if asked == 3 {

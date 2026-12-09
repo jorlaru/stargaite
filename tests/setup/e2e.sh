@@ -2,7 +2,8 @@
 # make setup-test: setup.sh end to end (docs/design/phase-6.md section 7), on
 # a Linux host with Docker. A temporary copy of the working tree, made a git
 # repository, runs ./setup.sh install, the console's first run, with every
-# answer as a flag and no terminal, then key, budget, telemetry, remote with
+# answer as a flag and no terminal, then key, prices, a budget and telemetry
+# through cli and secret, remote with
 # a self-signed certificate (then renewed), install again under TLS, status,
 # the machine tasks (logs, stop, start, restart, backup and restore) and,
 # from one commit more on a bare upstream, upgrade, whose printed way back is
@@ -46,6 +47,16 @@ key_out() {
 # what it printed, which is shown.
 again() {
 	out=$(cd "$tree" && ./setup.sh "$@" </dev/null 2>&1)
+	code=$?
+	printf '%s\n' "$out"
+	((code == 0)) || fail "setup.sh $1 exited $code"
+}
+
+# again_in INPUT ARGS...: again, with INPUT as standard input.
+again_in() {
+	local in=$1
+	shift
+	out=$(cd "$tree" && ./setup.sh "$@" 2>&1 <<<"$in")
 	code=$?
 	printf '%s\n' "$out"
 	((code == 0)) || fail "setup.sh $1 exited $code"
@@ -114,26 +125,33 @@ main() {
 	[[ $(curl -fsS --max-time 10 "http://$gw:$mport/mock/calls" | jq --arg a "Bearer $key" '[.[] | select(.Header.Authorization == [$a])] | length') -ge 2 ]] ||
 		fail "the mock did not receive the credential byte for byte"
 
-	# Run again: a key, a budget that prices the mock's target first, and
-	# telemetry to the mock, first Langfuse, then OTLP with a header
-	# credential, each needing a recreate.
+	# Run again: a key; then what the console no longer guides, through
+	# ./setup.sh cli and ./setup.sh secret (phase-8 design section 3.1):
+	# prices, then a budget, on the mock's target and alias, and telemetry to
+	# the mock, first Langfuse, then OTLP with a header credential, each
+	# credential written by secret, which recreates the container.
 	again key --alias main --key-name e2e-2
 	[[ $out == *"answer: mock reply"* ]] || fail "no first answer through the second key"
 	key_out e2e-2
-	again budget --on alias:main --limit-usd 5 --input-price 1 --output-price 2
-	[[ $out == *"setting the prices of mock/mock"* ]] || fail "the budget did not price mock/mock first"
+	again cli targets set mock/mock --pricing "input_per_million=1,output_per_million=2,as_of=$(date -u +%F)"
+	again cli models set main --budget limit_usd=5,reset_interval=monthly
 	[[ $(cd "$tree" && docker compose exec -T stargaite /stargaite models show main --json | jq -c .budget) == '{"limit_usd":5,"reset_interval":"monthly"}' ]] ||
 		fail "alias main has no budget of 5 USD"
-	E2E_PK=pk-lf-e2e E2E_SK=sk-lf-e2e again telemetry --backend langfuse --endpoint "http://localhost:$mport" \
-		--langfuse-public-env E2E_PK --langfuse-secret-env E2E_SK --yes
-	[[ $out == *"span: accepted (200)"* && $out != *"-lf-e2e"* ]] || fail "the Langfuse test was not accepted, or a key was printed"
+	again_in $'pk-lf-e2e\nsk-lf-e2e\n' secret LANGFUSE_PUBLIC_KEY LANGFUSE_SECRET_KEY
+	[[ $out == *"and the container recreated."* && $out != *"-lf-e2e"* ]] || fail "secret did not recreate, or a key was printed"
+	again cli telemetry set --otlp-endpoint "http://host.docker.internal:$mport" --preset langfuse --allow-private-network
+	again cli telemetry test --json
+	[[ $(jq -r .outcome <<<"$out") == accepted ]] || fail "the Langfuse test was not accepted"
 	# shellcheck disable=SC2016 # the $ is the point
 	otlp='tok $HOME #x y\z'
-	E2E_OTLP=$otlp again telemetry --backend otlp --endpoint "http://localhost:$mport" --header-name x-e2e-token --key-env E2E_OTLP --yes
-	[[ $out == *"span: accepted (200)"* ]] || fail "the telemetry test was not accepted"
+	again_in "$otlp"$'\n' secret OTLP_E2E_TOKEN
 	[[ $out != *"$otlp"* ]] || fail "the telemetry credential was printed"
+	again cli telemetry unset --yes
+	again cli telemetry set --otlp-endpoint "http://host.docker.internal:$mport" --header-env x-e2e-token=OTLP_E2E_TOKEN --allow-private-network
+	again cli telemetry test --json
+	[[ $(jq -r .outcome <<<"$out") == accepted ]] || fail "the telemetry test was not accepted"
 	# The last span carries the OTLP credential byte for byte, and nothing of
-	# Langfuse's block, which the OTLP run replaced whole.
+	# Langfuse's block, which the unset removed.
 	[[ $(curl -fsS --max-time 10 "http://$gw:$mport/mock/calls" | jq --arg a "$otlp" '[.[] | select(.Path == "/v1/traces")] | last |
 		.Header["X-E2e-Token"] == [$a] and .Header.Authorization == null and .Header["X-Langfuse-Ingestion-Version"] == null') == true ]] ||
 		fail "the last span did not carry the OTLP credential alone"
@@ -166,7 +184,7 @@ main() {
 	[[ $(curl -fsS --max-time 10 "http://$gw:$mport/mock/calls" | jq --arg a "Bearer $key" \
 		'[.[] | select(.Path == "/models" and .Header.Authorization == [$a])] | length') == 1 ]] ||
 		fail "the free check did not reach the mock with the key byte for byte"
-	# Make an alias through the console, under TLS: budget priced mock/mock above, which cleared its
+	# Make an alias through the console, under TLS: cli targets set priced mock/mock above, which cleared its
 	# verification, so both targets are checked, through docker compose exec -T with a pipe as standard input.
 	again alias --alias e2e-fb --provider mock --model mock --fallback mock2/mock
 	adm=(-e STARGAITE_ADMIN_URL=https://localhost:4001 -e SSL_CERT_FILE=/tls/cert.pem)   # the admin API speaks TLS since remote
@@ -200,8 +218,8 @@ main() {
 	[[ $(curl -fsS --max-time 10 "http://$gw:$mport/mock/calls" | jq '[.[] | select(.Path == "/chat/completions")] | length') == "$chats" ]] ||
 		fail "install again under TLS made a paid call"
 	again status
-	[[ $out == *"version: $want running, $want in this clone"* && $out == *"provider mock: credential resolved"* &&
-		$out == *"credentials resolved"* ]] || fail "status does not show the versions and the credentials"
+	[[ $out == *"StargAIte $want · running · "* && $out == *"· console $want"* && $out == *"  Providers  mock, mock2"* &&
+		$out != *"credential"* ]] || fail "status does not show the versions, the providers, or shows a credential unresolved"
 	[[ $("$tree/bin/stargaite-console" --version) == "$want" ]] || fail "the console exported is not this clone's version"
 	# The machine tasks (C64a): the last log lines, a follow refused without a terminal, stop refused without
 	# --yes, then stop, start and restart; a backup, a key made after it, and that backup restored, which takes

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
-	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -27,8 +26,6 @@ import (
 
 	"github.com/jorlaru/stargaite/internal/console/host"
 	"github.com/jorlaru/stargaite/internal/console/proxy"
-	"github.com/jorlaru/stargaite/internal/console/task"
-	"github.com/jorlaru/stargaite/internal/console/ui"
 )
 
 // The guided runs of the machine tasks (C64a): Stop or start with the
@@ -78,67 +75,8 @@ func machine(t *testing.T, runs bool) (w *aliasWorld, port, provider, dir string
 // dockerLog is the fake's argvs, one per line.
 func dockerLog(dir string) string { b, _ := os.ReadFile(filepath.Join(dir, "log")); return string(b) }
 
-// frameCount is how many frames have been recorded.
-func (h *harness) frameCount() int { h.mu.Lock(); defer h.mu.Unlock(); return len(h.frames) }
-
-// shownAfter waits for a frame recorded after the first n that holds s, and
-// returns it: a question asked again draws a frame equal to an older one.
-func (h *harness) shownAfter(n int, s string) tea.View {
-	h.t.Helper()
-	deadline := time.After(5 * time.Second)
-	for {
-		h.mu.Lock()
-		for _, f := range h.frames[min(n, len(h.frames)):] {
-			if strings.Contains(f.Content, s) {
-				h.mu.Unlock()
-				return f
-			}
-		}
-		h.mu.Unlock()
-		select {
-		case <-h.seen:
-		case <-deadline:
-			h.t.Fatalf("no frame after %d holds %q; last:\n%s", n, s, h.lastFrame())
-		}
-	}
-}
-
 // said is h's output with its escapes and carriage returns dropped.
 func (h *harness) said() string { return strings.ReplaceAll(ansi.Strip(h.out.String()), "\r", "") }
-
-func TestGuidedStopOrStart(t *testing.T) {
-	h := start(t)
-	w, port, _, dir := machine(t, false)
-	done := w.home(h)
-	f := h.waitShown("What do you want to do?")
-	h.waitOutput("http://127.0.0.1:" + port + "/v1: stopped · clone dev")
-	if !strings.Contains(f.Content, "── Suggested\n> Start the container: it is stopped\n") {
-		t.Fatalf("home frame:\n%s", f.Content)
-	}
-	n := h.frameCount()
-	h.enter()
-	h.waitOutput("starting the stopped container")
-	h.waitOutput("Done: the container is started and ready.")
-	h.shownAfter(n, "What do you want to do?")
-	h.choose("Stop or start")
-	f = h.waitShown("What do you want to do with the container?")
-	if !strings.Contains(f.Content, "> stop it\n  start it\n  restart it\n") {
-		t.Errorf("the action pick:\n%s", f.Content)
-	}
-	h.choose("stop it")
-	h.waitOutput("the container is stopped: requests in flight are given up to 60 s to finish, " +
-		"then the data plane answers nothing until it is started")
-	h.yes("● the container")
-	n = h.frameCount()
-	h.waitOutput("Done: the container is stopped.")
-	h.shownAfter(n, "What do you want to do?")
-	quitHome(t, h, done)
-	h.ended()
-	h.fits()
-	if l := dockerLog(dir); strings.Count(l, "compose up -d --no-build\n") != 1 || strings.Count(l, "compose stop\n") != 1 {
-		t.Errorf("docker log:\n%s", l)
-	}
-}
 
 func TestGuidedSeeLogs(t *testing.T) {
 	h := start(t)
@@ -170,51 +108,6 @@ func TestGuidedSeeLogs(t *testing.T) {
 	}
 	for _, s := range []string{"a log line", "a followed line", " end"} {
 		h.noFrameHolds(s)
-	}
-}
-
-func TestGuidedCheckEverything(t *testing.T) {
-	h := start(t)
-	w, port, srvURL, _ := machine(t, true)
-	slowReady(t, w, port)
-	w.must(t, "providers", "add", "mock", "--protocol", "openai", "--base-url", srvURL, "--allow-private-network", "--billing", "none")
-	w.must(t, "providers", "add", "payg", "--protocol", "openai", "--base-url", srvURL, "--allow-private-network", "--billing", "pay_per_use")
-	w.must(t, "targets", "add", "--kind", "chat", "--", "mock/m")
-	w.must(t, "models", "add", "a", "--target", "mock/m")
-	w.must(t, "targets", "add", "--kind", "chat", "--", "payg/u")
-	done := w.run(h, "Check everything", nil)
-	f := h.waitShown("Which one do you want to fix?")
-	if !strings.Contains(f.Content, "> none of them now\n  target mock/m is not checked yet") || strings.Contains(f.Content, "payg/u") {
-		t.Errorf("the fix pick:\n%s", f.Content)
-	}
-	for _, s := range []string{"target payg/u has no prices, so no budget counts its spend",
-		"  stargaite targets set payg/u --pricing input_per_million=<usd>,output_per_million=<usd>,as_of=<YYYY-MM-DD>",
-		"target payg/u is not checked yet", "target mock/m is not checked yet"} {
-		h.waitOutput(s)
-		if !strings.Contains(s, "mock/m") { // mock/m's line is also the pick's option
-			h.noFrameHolds(s)
-		}
-	}
-	h.choose("mock/m")
-	f = h.waitShown("1 paid call(s) in all")
-	if !strings.Contains(f.Content, "Check it") || !strings.Contains(f.Content, "Not now") {
-		t.Errorf("paid frame:\n%s", f.Content)
-	}
-	h.p.Send(key(tea.KeyEscape))
-	if r := ended(t, done, 5*time.Second); r.err != nil || r.res != "Left Make an alias." {
-		t.Fatalf("%+v\n%s", r, h.out.String())
-	}
-	h.front.Done()
-	h.ended()
-	h.fits()
-	noCalls(t, w)
-	if slices.ContainsFunc(w.cli(), func(a string) bool { return strings.HasPrefix(a, "targets verify") }) {
-		t.Errorf("a target was verified: %q", w.cli())
-	}
-	titles := []string{"findings", "fix", "name", "model", "fallbacks", "settings", "check", "make"}
-	// Make an alias waits for readiness under its first step, then asks its paid one.
-	if path := h.barPath(titles); !slices.Equal(path, []string{"findings", "fix", "name", "check"}) {
-		t.Errorf("the step bar went %q", path)
 	}
 }
 
@@ -274,75 +167,6 @@ func TestGuidedBackUpOrRestore(t *testing.T) {
 		t.Errorf("docker log:\n%s", l)
 	}
 }
-
-func TestGuidedUninstall(t *testing.T) {
-	const kept = "uninstall keeps the volume proj_stargaite-data, which holds the store (keys, configuration and usage), " +
-		".env, compose.override.yaml, backups/ and tls/"
-	h := start(t)
-	w, _, _, dir := machine(t, false) // stopped: the home reads nothing from the proxy
-	console := filepath.Join(w.h.Dir, "bin", "stargaite-console")
-	if err := errors.Join(os.MkdirAll(filepath.Dir(console), 0o755), os.WriteFile(console, []byte("console"), 0o755)); err != nil {
-		t.Fatal(err)
-	}
-	done := w.home(h)
-	h.waitShown("What do you want to do?")
-	h.choose("Uninstall")
-	h.waitOutput(kept)
-	f := h.waitShown("continue?")
-	if !strings.Contains(f.Content, "● uninstall") || !strings.Contains(f.Content, "> No") {
-		t.Errorf("confirm frame:\n%s", f.Content)
-	}
-	n := h.frameCount()
-	h.enter() // the cursor is on No
-	h.waitOutput("Uninstall: stopped; nothing more was changed")
-	h.shownAfter(n, "What do you want to do?")
-	if l := dockerLog(dir); strings.Contains(l, "compose down") || strings.Contains(l, "rmi ") {
-		t.Fatalf("No removed something: %q", l)
-	}
-	if _, err := os.Stat(console); err != nil {
-		t.Fatalf("No removed the console: %v", err)
-	}
-
-	n = h.frameCount()
-	h.choose("Uninstall")
-	h.shownAfter(n, "continue?")
-	h.p.Send(key(tea.KeyUp))
-	h.shownAfter(n, "> Yes")
-	h.enter()
-	select {
-	case err := <-done:
-		if !errors.Is(err, task.ErrEnd) {
-			t.Fatalf("Home: %v; want ErrEnd", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("Home did not end")
-	}
-	h.front.Done()
-	h.ended()
-	h.fits()
-	said := h.said()
-	for _, s := range []string{"image stargaite:local: removed\n", "image stargaite:local-previous: removed\n",
-		"bin/stargaite-console: removed\n", "what it kept goes, if you want, with these commands in this clone:\n",
-		"  docker volume rm proj_stargaite-data\n", "  rm .env compose.override.yaml\n", "  rm -r backups tls\n",
-		"Done: uninstalled; ./setup.sh installs again on the kept volume.\n"} {
-		if strings.Count(said, s) != 1 {
-			t.Errorf("said %d times, not once: %q\n%s", strings.Count(said, s), s, said)
-		}
-	}
-	if strings.Contains(said, "sk-SECRET-x") {
-		t.Error("the configuration's environment was said")
-	}
-	if _, err := os.Stat(console); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the console is still there: %v", err)
-	}
-	if l := dockerLog(dir); !strings.Contains(l, "compose down\nimage inspect --format {{.Id}} stargaite:local\nrmi stargaite:local\n"+
-		"image inspect --format {{.Id}} stargaite:local-previous\nrmi stargaite:local-previous\n") {
-		t.Errorf("docker log:\n%s", l)
-	}
-}
-
-// The guided runs of C64b's tasks: Open to the network, Upgrade, and the
-// home's Rebuild, at layer 3.
 
 // tlsMachine is Open to the network's world: a clone whose docker fake
 // answers the container as running, rootful Docker and the forced recreate,
@@ -638,7 +462,7 @@ func TestGuidedUpgrade(t *testing.T) {
 	h.enter()
 	h.yes("● what changes")
 	r = ended(t, done, 15*time.Second)
-	if !errors.Is(r.err, task.ErrReexec) || !strings.HasPrefix(r.res, "upgraded: ") {
+	if r.err != nil || !strings.HasPrefix(r.res, "upgraded: ") {
 		t.Fatalf("%+v\n%s", r, h.said())
 	}
 	h.front.Done()
@@ -649,46 +473,25 @@ func TestGuidedUpgrade(t *testing.T) {
 	}
 }
 
-// TestGuidedRebuildFromHome: the home suggests Rebuild when the proxy runs
-// another version than the clone's; picking it rebuilds with no rebuild
-// question, then exports the new console and ends the home with ErrReexec.
-func TestGuidedRebuildFromHome(t *testing.T) {
-	w := newUpMachine(t, 0)
-	if err := os.WriteFile(filepath.Join(w.bin, "running"), []byte("v-old\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	h := start(t)
-	u := ui.New(h.front, nil)
-	done := make(chan error, 1)
-	go func() { done <- task.Home(h.ctx, u, w.proxy(), w.h, 15*time.Second) }()
-	f := h.waitShown("What do you want to do?")
-	if !strings.Contains(f.Content, "── Suggested\n") || !strings.Contains(f.Content, "  Rebuild to this clone's version\n── Providers\n") {
-		t.Fatalf("home frame:\n%s", f.Content)
-	}
-	h.choose("Rebuild")
-	h.waitOutput("the proxy runs v-old; this clone is at v0.6.0-fake")
-	h.yes("● what changes")
-	select {
-	case err := <-done:
-		if !errors.Is(err, task.ErrReexec) {
-			t.Fatalf("Home: %v; want ErrReexec\n%s", err, h.said())
-		}
-	case <-time.After(15 * time.Second):
-		t.Fatalf("Home did not end\n%s", h.said())
-	}
-	h.front.Done()
-	h.ended()
-	h.fits()
-	l := w.log()
-	if !strings.Contains(h.said(), "rebuilt: ") || strings.Contains(l, "git fetch") || strings.Contains(l, "git merge") ||
-		!strings.Contains(l, "docker build --quiet --build-arg VERSION --target console --output type=local,dest=bin .") {
-		t.Errorf("said:\n%s\nlog:\n%s", h.said(), l)
-	}
+// noFrameHolds fails the test when a frame holds s.
+func (h *harness) noFrameHolds(s string) {
+	h.t.Helper()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for _, fr := range h.frames {
-		if strings.Contains(fr.Content, "rebuild") {
-			t.Errorf("a frame asks about rebuild:\n%s", fr.Content)
+	for _, f := range h.frames {
+		if strings.Contains(f.Content, s) {
+			h.t.Fatalf("a frame holds %q:\n%s", s, f.Content)
 		}
 	}
+}
+
+// yes waits for a confirm frame that also holds s, and answers Yes.
+func (h *harness) yes(s string) {
+	h.t.Helper()
+	h.waitFrame(func(v tea.View) bool {
+		return strings.Contains(v.Content, "continue?") && strings.Contains(v.Content, s)
+	})
+	h.p.Send(key(tea.KeyUp))
+	h.waitFrame(func(v tea.View) bool { return strings.Contains(v.Content, "> Yes") && strings.Contains(v.Content, s) })
+	h.enter()
 }

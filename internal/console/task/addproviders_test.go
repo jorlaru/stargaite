@@ -562,6 +562,14 @@ const leave = "<esc>"
 // scripted is a front that answers each question by its ID, from a list in
 // order, and records the prompts asked. A work question waits for its work,
 // or answers Esc once leaveWork, polled every 10 ms, says so.
+// asks reports whether the front was asked the question id.
+func (s *scripted) asks(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := find(s.questions, func(q ui.Question) bool { return q.ID == id })
+	return ok
+}
+
 type scripted struct {
 	mu        sync.Mutex
 	answers   map[string][]string

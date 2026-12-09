@@ -445,11 +445,11 @@ func (r *adding) resolves(ctx context.Context, run []*picked) error {
 	return nil
 }
 
-// warn says findings, but those held until the recreate, by now done, or
-// for Check everything.
+// warn says findings, but those held until the recreate, by now done; the
+// status shows the rest.
 func (r *adding) warn(ctx context.Context, findings []proxy.Finding) {
 	for _, f := range findings {
-		if w, _ := rules.Lookup(f.Code); w.Held != "recreate" && w.Held != "everything" {
+		if w, _ := rules.Lookup(f.Code); w.Held != "recreate" && w.Held != "status" {
 			say(ctx, r.u, rules.Plain(f.Code, f.Resource, f.Message))
 		}
 	}
@@ -480,4 +480,17 @@ func (r *adding) listedAs(n string) (proxy.Provider, bool) {
 
 func (r *adding) presetAs(n string) (proxy.Preset, bool) {
 	return find(r.presets, func(p proxy.Preset) bool { return p.Name == n })
+}
+
+// userinfo is the check that refuses a URL, what, with a user or a
+// password, never quoting it: its credentials are asked hidden, as asked
+// says. Any "@" is refused, so a URL url.Parse misreads (a "/" in the
+// password, no scheme) cannot carry one to the screen or an argv.
+func userinfo(what, asked string) func(string) error {
+	return func(a string) error {
+		if strings.Contains(a, "@") {
+			return errors.New(what + " must not hold a user or a password: " + asked)
+		}
+		return nil
+	}
 }

@@ -501,3 +501,24 @@ func TestMachineEscDuringBuild(t *testing.T) {
 		t.Fatalf("interrupt %q, .env %q, docker %q", interrupted, m.envFile(), m.dockerLog())
 	}
 }
+
+// closedPort is a loopback port nothing listens on, reserved until the test
+// ends: a connection to it is refused, no other test is handed it, and
+// listenLoopback listens on it.
+func closedPort(t *testing.T) string {
+	t.Helper()
+	r, err := reserve(t, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r.port
+}
+
+// valueLabels is the values and labels of q's options, as "value|label".
+func valueLabels(q ui.Question) []string {
+	var out []string
+	for _, o := range q.Options {
+		out = append(out, o.Value+"|"+o.Label)
+	}
+	return out
+}

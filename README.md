@@ -164,31 +164,13 @@ billed. Each call is capped at 256 output tokens and never retried, and one cons
 asked only when a budget needs them.
 
 Interrupted, the first run resumes at its first missing step when run again: what exists is kept, never made twice.
-It ends on the home. `./setup.sh status` prints what exists: providers and their credentials, aliases with their
-models in order, keys, budgets, telemetry and both versions.
 
-## The home
+## Run again
 
-Run again, `./setup.sh` opens the home: a summary line, the result of the last task, then **What do you want to do?**,
-with suggestions first and every task by group. The list fits the terminal's height and scrolls.
-
-![The home: suggestions first, then the tasks by group (the list scrolls)](docs/console/home.svg)
-
-The summary line, above the list, reads after a first run
-`<base URL>: ready · proxy <v> · clone <v> · 1 provider(s), 1 alias(es), 1 key(s)`, then ` · spend not capped` while
-no budget caps the whole instance. The tasks:
-
-| Group | Tasks |
-|---|---|
-| Providers | Add providers · Change a provider |
-| Models your apps call | Make an alias · Change an alias |
-| Apps and agents | Give an app or agent its key · Change a key |
-| Spend and traces | Cap spending · See usage and cost · Send traces |
-| This machine | See what exists · Open to the network · Upgrade · Back up or restore · See logs · Stop or start · Check everything · Uninstall |
-
-↑ and ↓ move, typing filters, Enter picks. Esc leaves a task for the home, which says `Left <task>.`; Ctrl-C quits.
-A task says every change before it makes it; a change that replaces something or interrupts traffic is confirmed
-first. A paid step comes after the questions, with its own Check it or Try it.
+Once set up, `./setup.sh` alone (or `./setup.sh status`) prints what exists: providers and their credentials, aliases
+with their models in order, keys, budgets, telemetry and both versions; then what needs attention, each with the
+command that fixes it, and what to do next. Only the first run and adding a fallback to an alias are guided; every
+other change is one command, below.
 
 ## Scripts and agents
 
@@ -201,10 +183,10 @@ one's flags:
 | `provider` | Add providers and their keys in one go; each key is checked for free (its model list) before it is written to `.env`, and the container is recreated once |
 | `alias` | An alias toward a provider's model, with fallbacks from any provider; its new targets are checked first, each paid call announced |
 | `key` | A client key for one or more aliases, shown once, then one test call through it, announced first |
-| `budget` | The console's Cap spending: a limit on the instance, an alias or a key; the prices of the targets it reaches unpriced are asked first, and a target they leave unverified is checked again, paid, only at a terminal or with `--reverify` |
-| `telemetry` | The console's Send traces: to Langfuse or any OTLP endpoint, replacing what was set whole, then one free test span; `--backend off` turns traces off |
 | `remote` | The console's Open to the network: publish the data plane beyond loopback, always with TLS, your certificate or a self-signed one it makes; run again, it renews it ([Install with Docker by hand](docs/reference.md#install-with-docker-by-hand), day two) |
-| `status` | What exists: providers and their credentials, aliases with their models in order, models in no alias, keys, budgets, telemetry, and the running and the clone's versions; `--check` first says whether an upgrade is available |
+| `status` | What exists, what needs attention with the command for each, and what to do next; `--check` first says whether an upgrade is available. `./setup.sh` alone prints it at a terminal, or starts the first run while nothing is set up |
+| `cli` | The proxy's admin CLI in the container, its arguments unchanged: everything the console does not guide (budgets, traces, usage, changing or removing a provider, an alias or a key); see docs/reference.md, "From the console to the CLI" |
+| `secret` | Writes variables in `.env`, each typed hidden at a terminal or one line of standard input each, then recreates the container once; `--unset` removes them |
 | `logs` | The container's last log lines; at a terminal it then follows them until Esc |
 | `stop`, `start`, `restart` | The container; stop and restart need `--yes` without a terminal |
 | `backup`, `restore` | A copy of the store into `backups/`; restore puts a copy back (`--from <file>`, `--yes`): keys revoked since come back, spend since is forgotten, and the container is stopped and started again |
@@ -233,8 +215,8 @@ unset OPENROUTER_API_KEY
 It exits `0` when done, `1` on a failure it explains and `2` on a wrong usage. Besides `.env` it writes only
 `compose.override.yaml` (for a local server or `remote`, and never one it did not write), `tls/`, `backups/` and
 `bin/stargaite-console`, all ignored by git and by the image build; it never edits `compose.yaml`, never uses `sudo`
-and never removes a volume. Change a provider, Change an alias, Change a key, See usage and cost and Check everything
-have no subcommand: run them from the home, or do the same with the `stargaite` CLI.
+and never removes a volume. Changing or removing a provider, an alias or a key, usage and cost, and checking the whole
+configuration have no subcommand of their own: run them with `./setup.sh cli` or the `stargaite` CLI below.
 
 ## The stargaite CLI
 
@@ -264,9 +246,9 @@ traces, the instance's limits and timeouts, and saving or applying the whole con
 | Create, rotate and revoke a client key | `stargaite keys create my-app --model smart` · `stargaite keys rotate my-app` · `stargaite keys revoke my-app --yes` |
 | Limit and budget a key | `stargaite keys set my-app --rpm-limit 60 --max-parallel-requests 4 --budget limit_usd=10,reset_interval=daily` |
 | Meter a subscription plan | `stargaite providers set <name> --billing subscription --quota 5h:requests=1000` · `stargaite usage quota` |
-| See usage and cost | `./setup.sh`, then See usage and cost, a table by key, alias or target · `stargaite usage show --since 24h --by key,model` |
+| See usage and cost | `stargaite usage show --since 24h --by key,model` |
 | Send traces to Langfuse | `stargaite telemetry set --preset langfuse --otlp-endpoint https://<host>/api/public/otel` · `stargaite telemetry test` |
-| Check the whole configuration | `./setup.sh`, then Check everything · `stargaite validate` |
+| Check the whole configuration | `stargaite validate` |
 | Save and apply the configuration as YAML | `stargaite export > config.yaml` · `stargaite apply -f - --dry-run < config.yaml` · `stargaite apply -f - < config.yaml` |
 | Back up the store, and put a backup back with `serve` stopped | `./setup.sh backup` · `./setup.sh restore --from <file> --yes` · `stargaite backup <file>` · `(umask 077 && stargaite backup - > backup.db)` · `stargaite restore backup.db --yes` ([Backup and restore](docs/reference.md#backup-and-restore)) |
 

@@ -149,6 +149,29 @@ func (h *Host) ExportConsole(ctx context.Context, say func(string), version stri
 		"build", "--quiet", "--build-arg", "VERSION", "--target", "console", "--output", "type=local,dest=bin", ".")
 }
 
+// Pull pulls the release's image by its digest and tags it as the image
+// compose.yaml names, so the console's other uses of that name, the
+// previous image kept and the images uninstall removes, stay plain tags;
+// within upBound and quiet as ComposeBuild. The digest's name is then
+// removed, within h.bound, so the image has only the plain tag, as a built
+// one: uninstall's docker rmi deletes it and prune sees it once untagged.
+// That removal failing leaves a second name and is not an error.
+func (h *Host) Pull(ctx context.Context, say func(string)) error {
+	image, _, err := h.Config(ctx)
+	if err == nil {
+		err = h.quietBuild(ctx, say, nil, "docker pull of "+h.Release, "pull", "--quiet", h.Release)
+	}
+	if err == nil {
+		err = h.quietBuild(ctx, say, nil, "docker tag", "tag", h.Release, image)
+	}
+	if err == nil {
+		bounded, cancel := context.WithTimeout(ctx, h.bound)
+		defer cancel()
+		_, _, _ = h.Capture(bounded, "docker", "rmi", h.Release)
+	}
+	return err
+}
+
 // quietBuild runs docker with env added and args within upBound, its lines
 // kept back and said when it fails; what names it in the error.
 func (h *Host) quietBuild(ctx context.Context, say func(string), env []string, what string, args ...string) error {

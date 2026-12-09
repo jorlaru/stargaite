@@ -979,6 +979,41 @@ func TestComposeBuild(t *testing.T) {
 	}
 }
 
+// TestPull: the release's image is pulled by its digest, tagged as the image
+// compose config names, then its digest's name removed, each a change; a
+// failed removal is no error; a pull or a tag that fails removes nothing.
+func TestPull(t *testing.T) {
+	logs := t.TempDir()
+	log := filepath.Join(logs, "argv")
+	fakes(t, map[string]string{"docker": `echo "$*" >> ` + log + "\n" +
+		"case \"$1\" in compose) echo '{\"name\":\"c\",\"services\":{\"stargaite\":{\"image\":\"my:img\"}}}';; pull) exit \"${FAKE_FAIL:-0}\";;\n" +
+		"tag) exit \"${FAKE_TAG:-0}\";; rmi) exit \"${FAKE_RMI:-0}\";; esac\n"})
+	h, changes := New(t.TempDir()), 0
+	h.OnChange(func() { changes++ })
+	h.Release = "ghcr.io/o/r@sha256:" + strings.Repeat("a", 64)
+	want := "compose config --format json\npull --quiet " + h.Release + "\ntag " + h.Release + " my:img\nrmi " + h.Release + "\n"
+	if err := h.Pull(context.Background(), func(string) {}); err != nil || read(t, log) != want || changes != 3 {
+		t.Fatalf("err %v, %d changes, argv %q", err, changes, read(t, log))
+	}
+	_ = os.Remove(log)
+	t.Setenv("FAKE_RMI", "1")
+	if err := h.Pull(context.Background(), func(string) {}); err != nil || read(t, log) != want {
+		t.Fatalf("a failed removal of the digest's name: %v, argv %q", err, read(t, log))
+	}
+	_ = os.Remove(log)
+	t.Setenv("FAKE_TAG", "1")
+	if err := h.Pull(context.Background(), func(string) {}); err == nil || err.Error() != "docker tag failed or was interrupted" ||
+		strings.Contains(read(t, log), "rmi") {
+		t.Fatalf("a failed tag: %v, argv %q", err, read(t, log))
+	}
+	_ = os.Remove(log)
+	t.Setenv("FAKE_FAIL", "1")
+	if err := h.Pull(context.Background(), func(string) {}); err == nil || err.Error() != "docker pull of "+h.Release+" failed or was interrupted" ||
+		strings.Contains(read(t, log), "tag") || strings.Contains(read(t, log), "rmi") {
+		t.Fatalf("a failed pull: %v, argv %q", err, read(t, log))
+	}
+}
+
 func TestExportConsole(t *testing.T) {
 	logs := t.TempDir()
 	log := filepath.Join(logs, "argv")

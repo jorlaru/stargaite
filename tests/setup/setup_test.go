@@ -2,8 +2,8 @@
 // starts against shims, as the stubbed layer of docs/design/phase-6.md
 // section 7: setup.sh is copied into a temporary directory and run with a
 // PATH that holds only shims, links to the command of ./shim, which record
-// every external command and answer for docker; curl, which nothing runs
-// since C64b, is refused. jq is the real one make tools puts in bin/; the
+// every external command and answer for docker, and for curl at a release
+// (release_test.go); curl is refused elsewhere. jq is the real one make tools puts in bin/; the
 // runs at a terminal go through script(1). Linux only; make setup-test runs
 // it end to end.
 package setup
@@ -40,15 +40,16 @@ import (
 // The commands setup.sh and the console may run. The run's PATH holds only
 // these, each a link to the shim of ./shim, so any other external command
 // fails the run: every external command is recorded. docker, id, stat,
-// sleep, chown, hostname and getent answer as fakes, curl fails; the rest are
-// recording pass-throughs to the real command.
+// sleep, chown, hostname and getent answer as fakes, curl from FAKE_RELEASE
+// or fails; the rest are recording pass-throughs to the real command.
 var shimNames = []string{"docker", "curl", "jq", "git", "id", "stat", "mktemp", "mv", "rm", "timeout", "sleep", "stty",
-	"openssl", "mkdir", "cp", "chmod", "chown", "hostname", "getent"}
+	"openssl", "mkdir", "cp", "chmod", "chown", "hostname", "getent", "sha256sum"}
 
 // shimBin is the shim, built once for every run; consoleBin is the console,
 // version v0.0.0-shim, which the fake docker build exports; consoleDirtyBin
-// and consoleDevBin report v0.0.0-shim-dirty and dev.
-var shimBin, consoleBin, consoleDirtyBin, consoleDevBin string
+// and consoleDevBin report v0.0.0-shim-dirty and dev; consoleV1 and consoleV2
+// are the consoles of the releases v0.1.0 and v0.2.0.
+var shimBin, consoleBin, consoleDirtyBin, consoleDevBin, consoleV1, consoleV2 string
 
 // record is one shim call, as the shim logs it.
 type record struct {
@@ -66,6 +67,7 @@ func TestMain(m *testing.M) {
 		}
 		shimBin, consoleBin = filepath.Join(dir, "shim"), filepath.Join(dir, "stargaite-console")
 		consoleDirtyBin, consoleDevBin = filepath.Join(dir, "dirty", "stargaite-console"), filepath.Join(dir, "dev", "stargaite-console")
+		consoleV1, consoleV2 = filepath.Join(dir, "v1", "stargaite-console"), filepath.Join(dir, "v2", "stargaite-console")
 		build := func(out string, ldflags ...string) error {
 			b, err := exec.Command("go", append(append([]string{"build", "-o", out}, ldflags...), "../../cmd/stargaite-console")...).CombinedOutput()
 			if err != nil {
@@ -77,7 +79,8 @@ func TestMain(m *testing.M) {
 			fmt.Fprintf(os.Stderr, "the shim was not built: %v\n%s", err, out)
 			code = 1
 		} else if err := errors.Join(build(consoleBin, "-ldflags", "-X main.version=v0.0.0-shim"),
-			build(consoleDirtyBin, "-ldflags", "-X main.version=v0.0.0-shim-dirty"), build(consoleDevBin)); err != nil {
+			build(consoleDirtyBin, "-ldflags", "-X main.version=v0.0.0-shim-dirty"), build(consoleDevBin),
+			build(consoleV1, "-ldflags", "-X main.version=v0.1.0"), build(consoleV2, "-ldflags", "-X main.version=v0.2.0")); err != nil {
 			fmt.Fprintf(os.Stderr, "the console was not built: %v\n", err)
 			code = 1
 		} else {

@@ -5,6 +5,7 @@ LINT_VERSION := 2.15.0
 VULN_VERSION := v1.9.0
 SHELLCHECK_VERSION := v0.11.0
 JQ_VERSION   := 1.8.2
+ACTIONLINT_VERSION := 1.7.12
 IMAGE        := stargaite:dev
 PLATFORMS    := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 
@@ -36,7 +37,15 @@ b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f  jq-linux-amd64
 endef
 export JQ_SHA256
 
-.PHONY: ci check tools ci-container image image-test setup-test fuzz bench bench-container
+define ACTIONLINT_SHA256
+5b44c3bc2255115c9b69e30efc0fecdf498fdb63c5d58e17084fd5f16324c644  actionlint_1.7.12_darwin_amd64.tar.gz
+aba9ced2dee8d27fecca3dc7feb1a7f9a52caefa1eb46f3271ea66b6e0e6953f  actionlint_1.7.12_darwin_arm64.tar.gz
+8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint_1.7.12_linux_amd64.tar.gz
+325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6  actionlint_1.7.12_linux_arm64.tar.gz
+endef
+export ACTIONLINT_SHA256
+
+.PHONY: ci check tools ci-container image image-test setup-test dist fuzz bench bench-container
 
 # Tools and checks run with an empty environment, so none can lean on an ambient credential.
 ci:
@@ -53,14 +62,16 @@ check:
 	$(BIN)/golangci-lint run
 	$(BIN)/govulncheck ./...
 	$(BIN)/shellcheck --shell=bash setup.sh tests/setup/e2e.sh
+	$(BIN)/actionlint -shellcheck=$(BIN)/shellcheck .github/workflows/*.yml
 	@for p in $(PLATFORMS); do \
 		echo "build $$p"; \
 		GOOS=$${p%/*} GOARCH=$${p#*/} CGO_ENABLED=0 go build -trimpath -buildvcs=false ./... || exit 1; \
 	done
 	go test -race ./...
 
-# shellcheck lints setup.sh; jq is for the tests of tests/setup and make setup-test.
-tools: $(BIN)/golangci-lint $(BIN)/govulncheck $(BIN)/shellcheck $(BIN)/jq
+# shellcheck lints setup.sh, actionlint the workflows; jq is for the tests of
+# tests/setup and make setup-test.
+tools: $(BIN)/golangci-lint $(BIN)/govulncheck $(BIN)/shellcheck $(BIN)/jq $(BIN)/actionlint
 
 # Outside make ci, which replays the committed seeds: every Fuzz target of the
 # repository runs for FUZZTIME, once per package and target. -fuzz is a regular
@@ -124,6 +135,14 @@ $(BIN)/jq:
 	echo "$$sum" | $(SHA256) -c - && \
 	chmod +x $$f && mv $$f jq
 
+$(BIN)/actionlint:
+	@mkdir -p $(BIN)
+	f=actionlint_$(ACTIONLINT_VERSION)_$$(uname -s | tr A-Z a-z)_$$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz && cd $(BIN) && \
+	sum=$$(printf '%s\n' "$$ACTIONLINT_SHA256" | grep " $$f$$") && \
+	curl -fsSL -o $$f https://github.com/rhysd/actionlint/releases/download/v$(ACTIONLINT_VERSION)/$$f && \
+	echo "$$sum" | $(SHA256) -c - && \
+	tar -xzf $$f actionlint && rm $$f
+
 # The same checks for a machine without Go 1.27.4 or a C compiler (the race detector needs one).
 ci-container:
 	docker run --rm --user "$$(id -u):$$(id -g)" -e HOME=/tmp -v "$(CURDIR)":/src -w /src $(GO_IMAGE) make ci
@@ -133,6 +152,20 @@ image: export VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/nul
 image:
 	docker build --build-arg VERSION -t $(IMAGE) .
 	test "$$(docker run --rm $(IMAGE) version)" = "$$VERSION"
+
+# The release's binaries (docs/design/phase-8.md section 7): both, for each
+# of PLATFORMS, into dist/ as stargaite[-console]-<os>-<arch>, cross-built by
+# the Dockerfile's binaries stage, so their flags are the image's. VERSION as
+# make image takes it.
+dist: export VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+dist:
+	rm -rf dist && mkdir dist
+	@for p in $(PLATFORMS); do \
+		echo "dist $$p"; \
+		DOCKER_BUILDKIT=1 docker build --platform $$p --build-arg VERSION --target binaries --output type=local,dest=dist/tmp . && \
+		mv dist/tmp/stargaite dist/stargaite-$${p%/*}-$${p#*/} && mv dist/tmp/stargaite-console dist/stargaite-console-$${p%/*}-$${p#*/} || exit 1; \
+	done
+	rm -rf dist/tmp
 
 # A read-only root and a volume on /data: the ready line proves that the non-root
 # user writes the data directory; the CLI inside the container proves that the

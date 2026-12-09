@@ -352,6 +352,28 @@ func TestStatusCheck(t *testing.T) {
 	}
 }
 
+// TestStatusCheckRelease: at a release, --check says how to move to a newer
+// release instead of fetching, which its detached HEAD would refuse.
+func TestStatusCheckRelease(t *testing.T) {
+	dir, gitDir := gitClone(t, 1)
+	cmd := exec.Command(filepath.Join(gitDir, "git"), "checkout", "-q", "--detach", "HEAD")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	bin := t.TempDir()
+	writeFile(t, filepath.Join(bin, "docker"), "#!/bin/sh\ncase \"$*\" in\n'compose ps -q'|'compose ps -a -q') ;;\n*) exit 9 ;;\nesac\n", 0o755)
+	t.Setenv("PATH", bin+":"+gitDir)
+	h := host.New(dir)
+	h.Release, h.Console = testRelease, "v0.1.0"
+	var calls []string
+	out, err := status(h, cannedRunner(t, nil, &calls), map[string]string{"check": "yes"})
+	if lines := strings.Split(out, "\n"); err != nil || lines[0] != "upgrade: this clone is at release v0.1.0; "+newerRelease ||
+		!strings.HasPrefix(lines[1], "StargAIte · not installed") {
+		t.Fatalf("err %v, out:\n%s", err, out)
+	}
+}
+
 func TestMenuFresh(t *testing.T) {
 	var subs []string
 	for _, e := range Menu() {

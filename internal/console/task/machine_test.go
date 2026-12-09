@@ -61,7 +61,9 @@ func machineClone(t *testing.T, ps, psa, up string) *machineWorld {
 	writeFile(t, filepath.Join(bin, "docker"), "#!/bin/sh\necho \"$*\" >>'"+m.log+"'\ncase \"$*\" in\n"+
 		"'compose ps -q') "+ps+" ;;\n'compose ps -a -q') "+psa+" ;;\n"+
 		"'compose up -d --build'|'compose up -d --no-build') echo \"version $STARGAITE_VERSION\" >>'"+m.log+"'\n"+up+"\n;;\n"+
-		"'compose logs --tail 30 stargaite') ;;\n*) exit 9 ;;\nesac\n", 0o755)
+		"'compose logs --tail 30 stargaite') ;;\n"+
+		"'compose config --format json') echo '{\"name\":\"c\",\"services\":{\"stargaite\":{\"image\":\"stargaite:local\"}}}' ;;\n"+
+		"'pull --quiet '*|'tag '*|'rmi '*) ;;\n*) exit 9 ;;\nesac\n", 0o755)
 	t.Setenv("PATH", bin)
 	return m
 }
@@ -331,6 +333,24 @@ func TestMachineBuild(t *testing.T) {
 	info, err := os.Stat(filepath.Join(m.h.Dir, ".env"))
 	if err != nil || m.envFile() != "STARGAITE_PORT='"+p+"'\n" || info.Mode().Perm() != 0o600 {
 		t.Fatalf(".env %q, err %v", m.envFile(), err)
+	}
+}
+
+// TestMachineRelease: at a release, the first start pulls the release's
+// image by digest, tags it as compose.yaml names it and starts it, building
+// nothing.
+func TestMachineRelease(t *testing.T) {
+	p := closedPort(t)
+	m := machineClone(t, psNone, psNone, upPause)
+	m.h.Release, m.h.Console = testRelease, "v0.1.0"
+	m.serveOnUp(p)
+	out, err := m.plain(map[string]string{"port": p})
+	if err != nil || !strings.HasSuffix(out, "pulling the image of release v0.1.0 and starting it\n") {
+		t.Fatalf("err = %v, output %q", err, out)
+	}
+	if want := "pull --quiet " + testRelease + "\ntag " + testRelease + " stargaite:local\nrmi " + testRelease + "\ncompose up -d --no-build\n"; !strings.Contains(m.dockerLog(), want) ||
+		m.ups("--build") != 0 || m.ups("--no-build") != 1 {
+		t.Fatalf("docker %q", m.dockerLog())
 	}
 }
 

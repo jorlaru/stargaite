@@ -65,14 +65,14 @@ func Status(ctx context.Context, u *ui.UI, px *proxy.Proxy, h *host.Host) (strin
 	)
 	if err := readAll(ctx, px, read{"export", &export}, read{"validate", &validate}, read{"version", &version}); err != nil {
 		lines := []string{head(version.Version, "running")}
-		if up := rules.Upgrades(rules.Facts{Running: version.Version, Clone: clone}); len(up) > 0 {
+		if up := rules.Upgrades(rules.Facts{Running: version.Version, Clone: clone, Release: h.Release != ""}); len(up) > 0 {
 			lines = append(lines, "", "Next", next(up))
 		}
 		_ = sayLines(ctx, u, ui.RoleGood, lines...)
 		return "", err
 	}
 	f := facts(export, validate)
-	f.Running, f.Clone = version.Version, clone
+	f.Running, f.Clone, f.Release = version.Version, clone, h.Release != ""
 	f.Upstream, f.Ahead, _ = h.Ahead(ctx)
 	if byDefault && (f.Providers == 0 || len(f.Aliases) == 0 || f.Keys == 0) {
 		return "", ErrNotSetUp
@@ -233,8 +233,11 @@ func next(s []rules.Suggestion) string {
 }
 
 // sayUpgrade fetches the clone's upstream and says whether it has commits
-// the clone lacks.
+// the clone lacks; at a release, how to move to a newer one.
 func sayUpgrade(ctx context.Context, u *ui.UI, h *host.Host) error {
+	if h.Release != "" {
+		return u.Say(ctx, "upgrade: this clone is at release "+h.CloneVersion(ctx)+"; "+newerRelease)
+	}
 	upstream, ahead, err := h.Fetch(ctx)
 	if err != nil {
 		return err

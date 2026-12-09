@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -197,6 +198,7 @@ func TestUsageText(t *testing.T) {
 		"            and tls/ are kept, and the commands that remove them printed   --yes\n" +
 		"  upgrade   fast-forward this clone to its upstream and rebuild, keeping the previous image and taking a backup just before the new version starts, then checking it; it prints the way back\n" +
 		"            --rebuild rebuilds this clone's version, without fetching   --legacy-backup <file>   --yes\n" +
+		"            at a release tag it pulls the release's image instead: git checkout <newer tag>, then ./setup.sh upgrade\n" +
 		"Everything else (change or remove a provider, an alias or a key, budgets, traces, usage and cost) is the admin\n" +
 		"CLI: cli --help, and docs/reference.md, \"From the console to the CLI\".\n"
 	if out != want {
@@ -351,6 +353,28 @@ func TestStatusPlain(t *testing.T) {
 	}
 	if strings.Contains(readLog(t, log), "settings") || strings.Count(readLog(t, log), "compose exec") != 3 {
 		t.Errorf("the status read more than export, validate and version:\n%s", readLog(t, log))
+	}
+}
+
+// TestReleaseImage: a STARGAITE_RELEASE_IMAGE that is not an image by its
+// digest exits 1 before any docker call; a good one makes the console a
+// release's, whose status suggests an upgrade, never a rebuild.
+func TestReleaseImage(t *testing.T) {
+	bin, _, _ := ownClone(t, nil)
+	env, log := fake(t, replies)
+	digest := "@sha256:" + strings.Repeat("0", 64)
+	for _, v := range []string{"-x", "ghcr.io/a/b:tag", "ghcr.io/a/b" + digest + "\nx", "-ghcr.io/a/b" + digest, "ghcr.io/a/b@sha256:0"} {
+		if _, errOut, code := runConsole(t, bin, append(slices.Clone(env), "STARGAITE_RELEASE_IMAGE="+v), "status"); code != 1 ||
+			errOut != "stargaite-console: STARGAITE_RELEASE_IMAGE is not <image>@sha256:<digest>; ./setup.sh sets it at a release\n" {
+			t.Errorf("%q: exit %d, stderr %q", v, code, errOut)
+		}
+	}
+	if l := readLog(t, log); l != "" {
+		t.Fatalf("docker ran: %q", l)
+	}
+	out, errOut, code := runConsole(t, bin, append(slices.Clone(env), "STARGAITE_RELEASE_IMAGE=ghcr.io/a/b"+digest), "status")
+	if code != 0 || errOut != "" || !regexp.MustCompile(`(?m)^  \./setup\.sh upgrade +the proxy runs v1\.2\.3, this clone is release v-test$`).MatchString(out) || strings.Contains(out, "--rebuild") {
+		t.Errorf("exit %d, stderr %q:\n%s", code, errOut, out)
 	}
 }
 

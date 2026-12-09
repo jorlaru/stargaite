@@ -87,8 +87,8 @@ The `stargaite` binary is both the server (`stargaite serve`) and its CLI, which
 ## Install
 
 You need Linux (macOS and native Windows are not supported yet; WSL is Linux), Docker Engine with Docker Compose
-2.24.4 or later and Docker's buildx component, `git`, and bash 4.4 or later, which every current distribution has. On
-Debian or Ubuntu, one of the next two blocks installs them.
+2.24.4 or later, `git`, `curl`, and bash 4.4 or later, which every current distribution has; a build from source also
+needs Docker's buildx component. On Debian or Ubuntu, one of the next two blocks installs them.
 
 **As root** (a minimal Debian or Ubuntu, where `sudo` is not installed):
 
@@ -113,7 +113,19 @@ Docker's step-by-step instructions for [Debian](https://docs.docker.com/engine/i
 ship one older than 2.24.4; among Debian's own, buildx is `docker-buildx`. On another distribution, install
 [Docker](https://docs.docker.com/engine/install/) and [git](https://git-scm.com/downloads) from their pages.
 
-Then, as root or as that user:
+Then, as root or as that user, clone a release, with `<tag>` replaced by the newest on the repository's Releases
+page, such as `v0.1.0`:
+
+```sh
+git clone -c advice.detachedHead=false --branch <tag> https://github.com/jorlaru/stargaite.git
+cd stargaite
+./setup.sh
+```
+
+At a release tag, `./setup.sh` downloads the release's console and pulls its signed image by digest, both checked
+against the release's `SHA256SUMS`: a checksum that does not match, or a download that fails, stops it with exit `1`,
+and nothing is built. [docs/release.md](docs/release.md) says how to verify the signatures. To build both from
+source instead, clone the branch:
 
 ```sh
 git clone https://github.com/jorlaru/stargaite.git
@@ -122,9 +134,10 @@ cd stargaite
 ```
 
 `./setup.sh` first checks bash, refuses root in a clone that belongs to another user, then checks Docker, Compose
-and buildx, in that order: it names the first that is missing, with where to get it, and installs nothing. It then
-builds the console into `bin/stargaite-console`, when it is missing or of another version than the clone, and starts
-it. To install without the console, see [Install with Docker by hand](docs/reference.md#install-with-docker-by-hand).
+and buildx (curl at a release), in that order: it names what is missing, with where to get it, and installs nothing.
+It then gets the console into `bin/stargaite-console`, when it is missing or of another version than the clone,
+downloaded at a release and built otherwise, and starts it. To install without the console, see
+[Install with Docker by hand](docs/reference.md#install-with-docker-by-hand).
 
 ## The first run
 
@@ -191,7 +204,7 @@ one's flags:
 | `stop`, `start`, `restart` | The container; stop and restart need `--yes` without a terminal |
 | `backup`, `restore` | A copy of the store into `backups/`; restore puts a copy back (`--from <file>`, `--yes`): keys revoked since come back, spend since is forgotten, and the container is stopped and started again |
 | `uninstall` | The container, its images and the console; the volume, `.env`, the override, `backups/` and `tls/` are kept (`--yes`) |
-| `upgrade` | The console's Upgrade: fast-forward the clone and rebuild, keeping the previous image and taking a backup first, printing the way back before the new version starts; `--rebuild` rebuilds this clone's version without fetching; at a terminal the console then restarts as the new version |
+| `upgrade` | The console's Upgrade: fast-forward the clone and rebuild, keeping the previous image and taking a backup first, printing the way back before the new version starts; `--rebuild` rebuilds this clone's version without fetching; at a terminal the console then restarts as the new version; at a release tag it pulls that release's image instead |
 
 It asks only when its standard input and output are both a terminal. Every answer is also a flag, so a script, CI or an
 agent runs it without one: an answer with a default takes it, a missing one exits `2` naming its flag, and a change
@@ -305,7 +318,10 @@ and says whether a migration of the store changed; once confirmed it tags the ru
 fast-forwards the clone, builds the new image, backs the store up into `backups/` just before it starts the new
 version, and prints the way back before that start: the `restore` of that backup and the `docker tag` of the previous
 image. Nothing rolls back by itself, since a migration may be one-way. `./setup.sh upgrade --rebuild` rebuilds the
-clone's own version without fetching. At a terminal the console then restarts as the new version.
+clone's own version without fetching. At a terminal the console then restarts as the new version. At a release tag,
+`git fetch --tags`, `git checkout <newer tag>`, then `./setup.sh upgrade` move to a newer release: it downloads that
+release's console and pulls its image, with no fetch, merge or build, and at the release that runs it prints these
+steps.
 `./setup.sh status --check` says whether an upgrade is available. The steps by hand are in
 [Install with Docker by hand](docs/reference.md#install-with-docker-by-hand), day two.
 

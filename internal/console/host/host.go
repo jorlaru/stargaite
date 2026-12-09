@@ -36,6 +36,7 @@ type Host struct {
 	Dir         string
 	UID         int
 	Console     string        // the console's own version, which the status's first line shows; main sets it
+	Release     string        // at a release, its image as <ref>@sha256:<digest>, which Pull pulls; "" otherwise; main sets it
 	bound       time.Duration // localBound
 	fetchBound  time.Duration // fetchBound
 	mergeBound  time.Duration // mergeBound

@@ -2,8 +2,9 @@
 // console run in the tests of tests/setup (see setup_test.go), which link it
 // under each name: it appends a record of the call to $SETUP_LOG, then
 // answers as a fake (docker, id, stat -c %u ., sleep, chown, hostname,
-// getent), refuses (curl, which nothing runs since C64b) or runs the real
-// command; FAKE_TIMEOUT replaces the 1200 s bound given to the real timeout.
+// getent, and curl at a release, from $FAKE_RELEASE; refused without it) or
+// runs the real command; FAKE_TIMEOUT replaces the 1200 s bound given to the
+// real timeout.
 // Run as stargaite-plane, it is the fake container's data plane.
 // A separate binary, built once without the race detector, so each call
 // starts fast.
@@ -23,6 +24,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -105,8 +107,7 @@ func shim(name string, args []string) int {
 	case name == "docker":
 		return fakeDocker(args)
 	case name == "curl":
-		fmt.Fprintln(os.Stderr, "shim: setup.sh runs no curl since C64b")
-		return 1
+		return fakeCurl(args)
 	case name == "id" && slices.Equal(args, []string{"-u"}):
 		fmt.Println(env("FAKE_UID", "1000"))
 		return 0
@@ -147,6 +148,28 @@ func shim(name string, args []string) int {
 	err = syscall.Exec(real, append([]string{name}, args...), os.Environ())
 	fmt.Fprintln(os.Stderr, "shim:", err)
 	return 127
+}
+
+// fakeCurl answers curl ... -o <file> <url> as a release's download: it
+// copies the file of $FAKE_RELEASE named as the URL's last element, and
+// exits 22, as curl -f does on a 404, when there is none. Without
+// FAKE_RELEASE it refuses: setup.sh runs curl at a release only.
+func fakeCurl(args []string) int {
+	dir, i := os.Getenv("FAKE_RELEASE"), slices.Index(args, "-o")
+	if dir == "" || i < 0 || i+2 >= len(args) {
+		fmt.Fprintln(os.Stderr, "shim: curl runs only at a release, with FAKE_RELEASE")
+		return 1
+	}
+	data, err := os.ReadFile(filepath.Join(dir, filepath.Base(args[len(args)-1])))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "curl: (22) The requested URL returned error: 404")
+		return 22
+	}
+	if err := os.WriteFile(args[i+1], data, 0o644); err != nil {
+		fmt.Fprintln(os.Stderr, "curl: (23)", err)
+		return 23
+	}
+	return 0
 }
 
 func env(name, def string) string {
@@ -335,7 +358,9 @@ func planeAnswer(w http.ResponseWriter, r *http.Request) {
 // version, backup-short cuts backup - short, and legacy is a CLI from before
 // restore. FAKE_VERSION is the version before any build. FAKE_BUILDX=missing
 // is a Docker without its buildx component; the console's export is
-// fakeExport.
+// fakeExport. A pull, at a release, is the image of STARGAITE_VERSION, as a
+// build is; FAKE_PULL=fails fails it. The daemon's architecture is FAKE_ARCH,
+// this machine's by default.
 func fakeDocker(args []string) int {
 	st := loadState()
 	defer st.save()
@@ -343,7 +368,15 @@ func fakeDocker(args []string) int {
 	switch {
 	case len(args) > 0 && args[0] == "inspect":
 		fmt.Println("sha256:0123abcd", env("STARGAITE_IMAGE", "stargaite:local"))
-	case len(args) > 0 && args[0] == "tag": // recorded, nothing to answer
+	case len(args) > 0 && (args[0] == "tag" || args[0] == "rmi"): // recorded, nothing to answer
+	case slices.Equal(args, []string{"version", "--format", "{{.Server.Arch}}"}):
+		fmt.Println(env("FAKE_ARCH", runtime.GOARCH))
+	case len(args) > 0 && args[0] == "pull":
+		if os.Getenv("FAKE_PULL") == "fails" {
+			fmt.Fprintln(os.Stderr, "Error response from daemon: manifest unknown")
+			return 1
+		}
+		st.Built = os.Getenv("STARGAITE_VERSION")
 	case len(args) > 0 && args[0] == "info":
 		switch os.Getenv("FAKE_DOCKER") {
 		case "denied":

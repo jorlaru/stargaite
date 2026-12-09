@@ -68,13 +68,13 @@ func slug(heading string) string {
 }
 
 // TestReadmeInstall pins the install blocks of README.md (F1): the root block
-// first, with no sudo, then the sudo block, then the clone of this module,
-// each after its lead line, and no line holding #, which stock zsh passes on
-// as arguments.
+// first, with no sudo, then the sudo block, then the clone of a release of
+// this module and the clone of its branch, each after its lead line, and no
+// line holding #, which stock zsh passes on as arguments.
 func TestReadmeInstall(t *testing.T) {
 	b := shBlocks(t, "Install")
-	if len(b) < 3 {
-		t.Fatalf("## Install has %d sh blocks, want at least 3", len(b))
+	if len(b) < 4 {
+		t.Fatalf("## Install has %d sh blocks, want at least 4", len(b))
 	}
 	module := ""
 	for _, line := range strings.Split(readFile(t, "../../go.mod"), "\n") {
@@ -85,6 +85,7 @@ func TestReadmeInstall(t *testing.T) {
 	want := [][]string{
 		{"apt-get update && apt-get install -y ca-certificates curl git", "curl -fsSL https://get.docker.com -o get-docker.sh && sh get-docker.sh"},
 		{"sudo apt-get update && sudo apt-get install -y ca-certificates curl git", "curl -fsSL https://get.docker.com -o get-docker.sh && sudo sh get-docker.sh", `sudo usermod -aG docker "$USER"`},
+		{"git clone -c advice.detachedHead=false --branch <tag> https://" + module + ".git", "cd stargaite", "./setup.sh"},
 		{"git clone https://" + module + ".git", "cd stargaite", "./setup.sh"},
 	}
 	for i, w := range want {
@@ -98,7 +99,7 @@ func TestReadmeInstall(t *testing.T) {
 		}
 	}
 	text, last := sectionText(t, "Install"), -1
-	for _, s := range []string{"**As root**", b[0][0], "**As a user with `sudo`**", b[1][0], "Then, as root or as that user:", b[2][0]} {
+	for _, s := range []string{"**As root**", b[0][0], "**As a user with `sudo`**", b[1][0], "Then, as root or as that user, clone a release", b[2][0], "clone the branch:", b[3][0]} {
 		i := strings.Index(text, s)
 		if i <= last {
 			t.Fatalf("## Install: %q is missing or out of order", s)

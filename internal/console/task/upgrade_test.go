@@ -66,6 +66,8 @@ func upgradeWorld(t *testing.T, ahead int) *upWorld {
 		"'compose ps -q'|'compose ps -a -q'|'compose ps -q stargaite') eval \"${PS_DO:-echo c0ffee}\" ;;\n"+
 		"'inspect --format {{.Image}} {{.Config.Image}} c0ffee') echo 'sha256:0123abcd stargaite:local' ;;\n"+
 		"'tag sha256:0123abcd stargaite:local-previous') ;;\n"+
+		"'compose config --format json') echo '{\"name\":\"c\",\"services\":{\"stargaite\":{\"image\":\"stargaite:local\"}}}' ;;\n"+
+		"'pull --quiet '*) echo v0.7.0 >'"+w.bin+"/built' ;;\n'tag '*' stargaite:local') ;;\n"+
 		"'compose build') echo \"STARGAITE_VERSION=$STARGAITE_VERSION\" >>'"+w.log+"'; eval \"${BUILD_DO:-:}\" || exit 1\n"+
 		"  echo \"$STARGAITE_VERSION\" >'"+w.bin+"/built' ;;\n"+
 		"'compose up -d --no-build') eval \"${UP_DO:-:}\" || exit 1; /bin/cp '"+w.bin+"/built' '"+w.bin+"/running' ;;\n"+
@@ -237,6 +239,9 @@ func (w *upWorld) plain(answers map[string]string) (string, string, error) {
 	res, err := w.run(ui.New(plain.New(&out), answers))
 	return res, out.String(), err
 }
+
+// testRelease is a release's image, as setup.sh hands it to the console.
+const testRelease = "ghcr.io/example/stargaite@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 // copies is the files in backups/.
 func (w *upWorld) copies() []string {
@@ -845,5 +850,55 @@ func TestUpgradeExportsConsole(t *testing.T) {
 	_, err = w.run(ui.New(&scripted{answers: map[string][]string{"yes": {"yes"}}}, nil))
 	if err == nil || errors.Is(err, ErrEnd) || strings.Contains(readFile(w.log), "docker build ") {
 		t.Fatalf("failed check: err %v", err)
+	}
+}
+
+// TestUpgradeRelease: at a release (v0.7.0, checked out while v0.6.0-fake
+// runs), upgrade fetches, merges, builds and exports nothing, at a terminal
+// too: it keeps the running image, pulls the release's and tags it, takes
+// the backup and starts it, its way back the reset to the tag that ran.
+// Once that release runs, it says how to move to a newer one and writes
+// nothing.
+func TestUpgradeRelease(t *testing.T) {
+	w := upgradeWorld(t, 1)
+	w.h.Release, w.h.Console = testRelease, "v0.7.0"
+	res, err := w.run(ui.New(&scripted{answers: map[string][]string{"yes": {"yes"}}}, nil))
+	if err != nil || res != "upgraded: version v0.7.0 is ready" {
+		t.Fatalf("res %q, err %v\n%s", res, err, readFile(w.log))
+	}
+	want := []string{"cli version --json", "cli --help", "cli validate --json", "docker tag sha256:0123abcd stargaite:local-previous",
+		"docker tag " + testRelease + " stargaite:local", "cli backup - --json", "docker compose up -d --no-build", "cli version --json", "cli validate --json"}
+	log := readFile(w.log)
+	if got := w.changing(); !slices.Equal(got, want) || strings.Count(log, "docker pull --quiet "+testRelease+"\n") != 1 ||
+		strings.Contains(log, "git fetch") || strings.Contains(log, "git merge") || strings.Contains(log, "docker compose build") || strings.Contains(log, "docker build ") {
+		t.Fatalf("log %q\n%s", got, log)
+	}
+	writes := 0
+	w.h.OnChange(func() { writes++ })
+	res, out, err := w.plain(map[string]string{"yes": "yes"})
+	if err != nil || res != "release v0.7.0 runs; "+newerRelease || writes != 0 || strings.Count(readFile(w.log), "docker pull") != 1 {
+		t.Fatalf("again: res %q, err %v, %d writes\n%s", res, err, writes, out)
+	}
+}
+
+// TestUpgradeReleaseWayBack: at a release the way back resets the clone to
+// the tag that ran, a detached HEAD included.
+func TestUpgradeReleaseWayBack(t *testing.T) {
+	w := upgradeWorld(t, 0)
+	w.h.Release, w.h.Console = testRelease, "v0.7.0"
+	res, out, err := w.plain(map[string]string{"yes": "yes"})
+	if err != nil || !strings.HasPrefix(res, "upgraded: ") || !strings.Contains(out, "and, before any later build, git reset --hard v0.6.0-fake, which the console does not run") ||
+		!strings.Contains(out, "pulling the image of release v0.7.0") {
+		t.Fatalf("res %q, err %v\n%s", res, err, out)
+	}
+	// A running version that names no commit has no reset to it.
+	for _, running := range []string{"dev", "v0.6.0-fake-dirty"} {
+		w := upgradeWorld(t, 0)
+		w.h.Release, w.h.Console = testRelease, "v0.7.0"
+		writeFile(t, filepath.Join(w.bin, "running"), running+"\n", 0o644)
+		res, out, err := w.plain(map[string]string{"yes": "yes"})
+		if err != nil || !strings.HasPrefix(res, "upgraded: ") || strings.Contains(out, "git reset --hard") {
+			t.Fatalf("running %s: res %q, err %v\n%s", running, res, err, out)
+		}
 	}
 }

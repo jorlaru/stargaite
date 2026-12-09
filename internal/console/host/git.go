@@ -42,8 +42,13 @@ func (h *Host) gitOK(ctx context.Context, args ...string) (string, bool) {
 }
 
 // CloneVersion is the clone's git describe, as setup.sh's clone_version
-// takes it, or dev when git is missing or fails.
+// takes it, or dev when git is missing or fails. At a release it is the
+// release's tag, which setup.sh checked the console reports: describe may
+// name a candidate tagged on the same commit.
 func (h *Host) CloneVersion(ctx context.Context) string {
+	if h.Release != "" {
+		return h.Console
+	}
 	v, ok := h.gitOK(ctx, "describe", "--tags", "--always", "--dirty")
 	if !ok || v == "" {
 		return "dev"

@@ -7,3 +7,4 @@ backup.db*
 compose.override.*
 tls
 backups
+dist

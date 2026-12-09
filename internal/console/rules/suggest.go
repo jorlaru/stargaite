@@ -13,6 +13,7 @@ type Facts struct {
 	Unresolved      map[string]string // provider → the variable its credential names, which does not resolve
 	Uncapped        bool              // no instance budget is set
 	Running, Clone  string            // the proxy's version and the clone's
+	Release         bool              // the clone is at a release, whose image is pulled, never built
 	Upstream        string            // the clone's upstream
 	Ahead           int               // its commits the clone lacks, as last fetched
 }
@@ -41,11 +42,15 @@ func Suggest(f Facts) []Suggestion {
 }
 
 // Upgrades is a rebuild when the proxy runs another version than the
-// clone's, neither a dev build, then an upgrade when the clone's upstream
-// has commits it lacks.
+// clone's, neither a dev build, or at a release an upgrade to it, then an
+// upgrade when the clone's upstream has commits it lacks.
 func Upgrades(f Facts) []Suggestion {
 	var out []Suggestion
-	if f.Running != "" && f.Clone != "" && f.Running != f.Clone && f.Running != "dev" && f.Clone != "dev" {
+	switch {
+	case f.Running == "" || f.Clone == "" || f.Running == f.Clone || f.Running == "dev" || f.Clone == "dev":
+	case f.Release:
+		out = append(out, Suggestion{"./setup.sh upgrade", "the proxy runs " + f.Running + ", this clone is release " + f.Clone})
+	default:
 		out = append(out, Suggestion{"./setup.sh upgrade --rebuild", "the proxy runs " + f.Running + ", this clone is " + f.Clone})
 	}
 	if f.Ahead > 0 {

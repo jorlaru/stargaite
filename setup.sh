@@ -4,6 +4,8 @@
 # and Docker with Compose and its buildx component, exports
 # bin/stargaite-console when it is missing or of another version than this
 # clone, and runs it with the arguments: every subcommand is the console's.
+# At a release tag it downloads the release's console instead, checked
+# against the release's SHA256SUMS, and needs curl rather than buildx.
 #
 # The whole body is in functions and the last line runs main, then exit: bash
 # reads a script as it runs, so a change to this file while it runs cannot
@@ -84,29 +86,133 @@ clone_version() {
 	export STARGAITE_VERSION
 }
 
+# release_of ARGS...: at a release, release is set to the URL of its assets,
+# arch to the Docker daemon's, and STARGAITE_VERSION to its tag; otherwise
+# release stays empty (docs/design/phase-8.md section 7). A release is a
+# clean, detached HEAD that a tag vX.Y.Z or vX.Y.Z-rc.N points at, with no
+# --rebuild among ARGS, whose origin is a github.com repository, on a daemon
+# of amd64 or arm64, the image's platforms. Of two such tags on one commit
+# the newest wins, a final release over its candidates. Nothing is decided
+# while a prerequisite is missing, which report_missing then names. origin's
+# URL is never printed: it may hold a token.
+release_of() {
+	local a t tag="" darch
+	release=""
+	((${#missing[@]} == 0)) || return 0
+	case $STARGAITE_VERSION in dev | *-dirty) return 0 ;; esac
+	for a; do [[ $a == --rebuild ]] && return 0; done
+	git symbolic-ref -q HEAD >/dev/null && return 0
+	while read -r t; do
+		[[ $t =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] && tag=$t && break
+	done < <(git -c versionsort.suffix=-rc tag --points-at HEAD --sort=-v:refname 'v*' 2>/dev/null)
+	[[ -n $tag ]] || return 0
+	# The daemon's architecture, not the kernel's: a 32-bit userland on a
+	# 64-bit kernel pulls the image of its own.
+	darch=$(docker version --format '{{.Server.Arch}}' 2>/dev/null)
+	case $darch in
+	amd64 | arm64) arch=$darch ;;
+	*)
+		say "release $tag has no image for this Docker, ${darch:-of an unknown architecture}, so it is built from source here" >&2
+		return 0
+		;;
+	esac
+	if [[ ! $(git remote get-url origin 2>/dev/null) =~ ^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$ ]]; then
+		say "origin is not a github.com repository, so release $tag is built from source here" >&2
+		return 0
+	fi
+	release=https://github.com/${BASH_REMATCH[2]%.git}/releases/download/$tag
+	STARGAITE_VERSION=$tag
+}
+
+# get FILE: the release's FILE into bin/.release, over HTTPS only, within
+# 300 s and never retried. A failure exits 1 and builds nothing: a release
+# that cannot be had is said, never replaced by a build.
+get() {
+	curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --connect-timeout 10 --max-time 300 -o "bin/.release/$1" "$release/$1" && return 0
+	rm -rf bin/.release
+	die "$1 of release $STARGAITE_VERSION was not downloaded (curl's error is above); nothing was built or installed. A branch builds from source: git switch -c <name>, then ./setup.sh"
+}
+
+# fetch_release: the console of this release for arch and image.txt, its
+# image by digest, downloaded and each checked against the release's
+# SHA256SUMS, then moved to bin/stargaite-console and bin/stargaite-image.
+# A checksum that does not match, an image.txt that is no <ref>@sha256:<hex>
+# or a console of another version exits 1 and installs nothing.
+fetch_release() {
+	local console=stargaite-console-linux-$arch sum name l
+	local -a lines=()
+	{ rm -rf bin/.release && mkdir -p bin/.release; } || die "bin/.release was not made"
+	get SHA256SUMS
+	while read -r sum name; do
+		[[ $name == "$console" || $name == image.txt ]] && lines+=("$sum  $name")
+	done <bin/.release/SHA256SUMS
+	if ((${#lines[@]} != 2)) || [[ ${lines[0]#*  } == "${lines[1]#*  }" ]]; then
+		rm -rf bin/.release
+		die "SHA256SUMS of release $STARGAITE_VERSION does not list $console and image.txt once each; nothing was built or installed"
+	fi
+	get "$console"
+	get image.txt
+	for l in "${lines[@]}"; do
+		if ! (cd bin/.release && sha256sum -c --quiet --strict - <<<"$l" >/dev/null 2>&1); then
+			rm -rf bin/.release
+			die "the checksum of ${l#*  } does not match SHA256SUMS of release $STARGAITE_VERSION; nothing was built or installed"
+		fi
+	done
+	if [[ ! $(<bin/.release/image.txt) =~ ^[a-z0-9][a-z0-9._/-]*@sha256:[0-9a-f]{64}$ ]]; then
+		rm -rf bin/.release
+		die "image.txt of release $STARGAITE_VERSION is not <image>@sha256:<digest>; nothing was installed"
+	fi
+	chmod +x "bin/.release/$console"
+	if [[ $(timeout 10 "bin/.release/$console" --version 2>/dev/null) != "$STARGAITE_VERSION" ]]; then
+		rm -rf bin/.release
+		die "the console of release $STARGAITE_VERSION reports another version; nothing was installed"
+	fi
+	if ! { mv bin/.release/image.txt bin/stargaite-image && mv "bin/.release/$console" bin/stargaite-console; }; then
+		rm -rf bin/.release bin/stargaite-image
+		die "the release's console was not moved into bin/"
+	fi
+	rm -rf bin/.release
+}
+
 # console ARGS...: this script becomes the console, bin/stargaite-console
 # (docs/design/phase-7.md section 3), run with ARGS. It is exported first from
 # the Dockerfile's console stage when it is missing, reports another version
 # than the clone's, or either is dev or dirty. The export needs Docker's
 # buildx component; it is bounded to 20 minutes, and killed 10 s later if it
 # outlives the stop; --foreground keeps it in the terminal's process group,
-# so that Ctrl-C reaches it.
+# so that Ctrl-C reaches it. At a release (release_of), the release's console
+# is downloaded instead, when it is missing or of another version, and
+# STARGAITE_RELEASE_IMAGE names its image to the console; it is unset
+# everywhere else.
 console() {
 	local -a missing=()
-	local have=""
+	local have="" release="" arch=""
 	root_rule
 	check_docker
-	((${#missing[@]})) || docker buildx version >/dev/null 2>&1 ||
-		missing+=("Docker's buildx component, which builds the console: docker-buildx-plugin from Docker's packages, or docker-buildx on Debian")
-	report_missing
 	clone_version
+	release_of "$@"
+	if [[ -n $release ]]; then
+		command -v curl >/dev/null || missing+=("curl, which downloads the console of release $STARGAITE_VERSION: from your system's packages")
+	else
+		((${#missing[@]})) || docker buildx version >/dev/null 2>&1 ||
+			missing+=("Docker's buildx component, which builds the console: docker-buildx-plugin from Docker's packages, or docker-buildx on Debian")
+	fi
+	report_missing
 	[[ -x bin/stargaite-console ]] && have=$(timeout 10 bin/stargaite-console --version 2>/dev/null)
-	if [[ $have != "$STARGAITE_VERSION" || $have == dev || $have == *-dirty ]]; then
-		say "building the console, version $STARGAITE_VERSION, into bin/" >&2 # never in the output of cli
-		# --quiet: only a failure prints, on standard error.
-		VERSION=$STARGAITE_VERSION DOCKER_BUILDKIT=1 timeout --foreground -k 10 1200 \
-			docker build --quiet --build-arg VERSION --target console --output type=local,dest=bin . >/dev/null ||
-			die "the console was not built within 20 minutes or failed; Docker's output is above"
+	if [[ -n $release ]]; then
+		[[ $have == "$STARGAITE_VERSION" && -f bin/stargaite-image ]] || fetch_release
+		STARGAITE_RELEASE_IMAGE=$(<bin/stargaite-image)
+		export STARGAITE_RELEASE_IMAGE
+	else
+		unset STARGAITE_RELEASE_IMAGE
+		rm -f bin/stargaite-image # a release's image, which only its console, beside it, may name
+		if [[ $have != "$STARGAITE_VERSION" || $have == dev || $have == *-dirty ]]; then
+			say "building the console, version $STARGAITE_VERSION, into bin/" >&2 # never in the output of cli
+			# --quiet: only a failure prints, on standard error.
+			VERSION=$STARGAITE_VERSION DOCKER_BUILDKIT=1 timeout --foreground -k 10 1200 \
+				docker build --quiet --build-arg VERSION --target console --output type=local,dest=bin . >/dev/null ||
+				die "the console was not built within 20 minutes or failed; Docker's output is above"
+		fi
 	fi
 	exec bin/stargaite-console "$@"
 }
@@ -148,7 +254,9 @@ subcommands:
             override, backups/ and tls/ are kept (--yes)
   upgrade   fast-forward this clone to its upstream and rebuild, keeping the
             previous image and taking a backup just before the new version
-            starts, then checking it; it prints the way back
+            starts, then checking it; it prints the way back. At a release
+            tag it pulls the release's image instead: git checkout <newer
+            tag>, then ./setup.sh upgrade
   help      this text
 
 install flags, which provider, alias and key take for their steps:
@@ -193,6 +301,11 @@ upgrade flags, with --yes:
   --rebuild                 rebuild this clone's version, without fetching
   --legacy-backup <file>    a copy made by hand, when the running version
                             predates backup -; the console says how to make it
+
+At a release tag (git clone --branch vX.Y.Z), install and upgrade download
+the release's console and pull its signed image, each checked against the
+release's SHA256SUMS, instead of building them; a branch and upgrade
+--rebuild build from source. docs/release.md says how to verify a release.
 
 Everything else (change or remove a provider, an alias or a key, budgets,
 traces, usage and cost) is the admin CLI: ./setup.sh cli --help, and

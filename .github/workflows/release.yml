@@ -1,0 +1,109 @@
+name: release
+
+# A release, only from a tag the owner pushes: vX.Y.Z, or vX.Y.Z-rc.N for a
+# candidate, published as a prerelease (docs/design/phase-8.md section 7,
+# docs/release.md). It never runs on a pull request, a branch or a schedule,
+# and nothing in it retries.
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+'
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # The checks of ci.yml again, on the tagged commit, which may never have
+  # passed them.
+  check:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  # The only job that may write. The environment release holds it until the
+  # owner approves (docs/release.md, "Cutting a release").
+  release:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: release
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    env:
+      VERSION: ${{ github.ref_name }}
+      OIDC_ISSUER: https://token.actions.githubusercontent.com
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: v3.1.6
+          curl-retries: '0'
+      - name: syft, pinned by its checksum
+        run: |
+          f=syft_1.57.2_linux_amd64.tar.gz
+          curl --proto '=https' --tlsv1.2 -fsSL --max-time 300 -o "$RUNNER_TEMP/$f" "https://github.com/anchore/syft/releases/download/v1.57.2/$f"
+          echo "ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b  $RUNNER_TEMP/$f" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP" syft
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: binaries
+        run: |
+          make dist
+          test "$(dist/stargaite-console-linux-amd64 --version)" = "$VERSION"
+          test "$(dist/stargaite-linux-amd64 version)" = "$VERSION"
+      - name: image, pushed by digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # A rerun of a published release stops here, before its tag in the
+          # registry moves to an image other than the one image.txt names.
+          if gh release view "$VERSION" > /dev/null 2>&1; then
+            echo "release $VERSION is already published; nothing is pushed" >&2
+            exit 1
+          fi
+          image=ghcr.io/${GITHUB_REPOSITORY,,}
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          # BuildKit, which builds and pushes the image, pinned by digest (v0.35.1).
+          docker buildx create --use --driver-opt image=moby/buildkit:v0.35.1@sha256:baf6138eb8c37644800c7c913fba051e840ebb9ba13eaf92d92ef9a1712d0b4c
+          docker buildx build --platform linux/amd64,linux/arm64 --build-arg VERSION \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            -t "$image:$VERSION" --metadata-file "$RUNNER_TEMP/meta.json" --push .
+          digest=$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/meta.json")
+          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "$image@$digest" > dist/image.txt
+      - name: SBOMs, SHA256SUMS and signatures
+        working-directory: dist
+        run: |
+          image=$(<image.txt)
+          for f in stargaite-*; do
+            syft scan "file:$f" -o "spdx-json=$f.spdx.json"
+          done
+          for arch in amd64 arm64; do
+            syft scan "registry:$image" --platform "linux/$arch" -o "spdx-json=stargaite-image-linux-$arch.spdx.json"
+          done
+          sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" SHA256SUMS
+          cosign sign --yes "$image"
+          cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+          # The identity a user verifies (docs/release.md), checked before
+          # anything is published.
+          identity="$GITHUB_SERVER_URL/$GITHUB_WORKFLOW_REF"
+          cosign verify --certificate-identity "$identity" --certificate-oidc-issuer "$OIDC_ISSUER" "$image" > /dev/null
+          cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "$identity" --certificate-oidc-issuer "$OIDC_ISSUER" SHA256SUMS
+          sha256sum -c --strict SHA256SUMS
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          pre=()
+          if [[ $VERSION == *-rc.* ]]; then pre=(--prerelease); fi
+          gh release create "$VERSION" --verify-tag --title "$VERSION" "${pre[@]}" dist/*

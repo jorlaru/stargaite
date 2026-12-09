@@ -14,6 +14,7 @@ import (
 	"maps"
 	"os"
 	"os/signal"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -85,6 +86,7 @@ At a terminal with no subcommand: the status, or the first run while nothing is 
             and tls/ are kept, and the commands that remove them printed   --yes
   upgrade   fast-forward this clone to its upstream and rebuild, keeping the previous image and taking a backup just before the new version starts, then checking it; it prints the way back
             --rebuild rebuilds this clone's version, without fetching   --legacy-backup <file>   --yes
+            at a release tag it pulls the release's image instead: git checkout <newer tag>, then ./setup.sh upgrade
 Everything else (change or remove a provider, an alias or a key, budgets, traces, usage and cost) is the admin
 CLI: cli --help, and docs/reference.md, "From the console to the CLI".
 `
@@ -132,6 +134,17 @@ func run(args, environ []string, stdin, stdout, stderr *os.File) int {
 			return fail(exitUsage, "%s", ui.OneLine(err.Error()))
 		}
 	}
+	// At a release, its image by digest, as setup.sh checks image.txt
+	// (phase-8 design section 7).
+	release := ""
+	for _, kv := range environ {
+		if v, ok := strings.CutPrefix(kv, "STARGAITE_RELEASE_IMAGE="); ok {
+			release = v
+		}
+	}
+	if release != "" && !regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]*@sha256:[0-9a-f]{64}$`).MatchString(release) {
+		return fail(exitFail, "STARGAITE_RELEASE_IMAGE is not <image>@sha256:<digest>; ./setup.sh sets it at a release")
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return fail(exitFail, "the console's own path: %s", ui.OneLine(err.Error()))
@@ -152,7 +165,7 @@ func run(args, environ []string, stdin, stdout, stderr *os.File) int {
 		}
 		return fail(exitFail, "the admin CLI did not start: %s", ui.OneLine(err.Error()))
 	}
-	h.Console = version
+	h.Console, h.Release = version, release
 	if guided { // the first run may start from the status, guided
 		for _, v := range []string{"TEA_TRACE", "TEA_DEBUG"} {
 			if set(environ, v) {

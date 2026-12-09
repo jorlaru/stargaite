@@ -1,8 +1,9 @@
 # Development
 
-`make ci` runs every check (format, vet, tidy, lint, `shellcheck` on the shell scripts, vulnerability scan, four
-cross-builds, `go test -race ./...`, including `tests/e2e`) with Go 1.27.4 or later and a C compiler, which the race
-detector needs; `make tools` fetches the pinned linters, `shellcheck` and `jq`, each checked against its checksum.
+`make ci` runs every check (format, vet, tidy, lint, `shellcheck` on the shell scripts, `actionlint` on the
+workflows, vulnerability scan, four cross-builds, `go test -race ./...`, including `tests/e2e` and `tests/workflow`)
+with Go 1.27.4 or later and a C compiler, which the race detector needs; `make tools` fetches the pinned linters,
+`shellcheck`, `actionlint` and `jq`, each checked against its checksum.
 On Linux, `tests/setup` runs `setup.sh` and the console it starts against stubs of every command they call, and
 needs bash 4.4 or later, `script(1)` (util-linux), for its runs at a terminal, and `git`, for the clones of `upgrade`.
 `make ci-container` runs the same inside the Go image, which has all of them, and `make image-test` builds the image
@@ -14,7 +15,16 @@ in the Go image, then `key`, `budget`, `telemetry`, `remote` with a self-signed 
 `stop --yes`, `start`, `restart --yes`, `backup`, `restore --from <file> --yes`, an `upgrade` to a new commit whose
 printed way back it then runs, `status --check` and `uninstall --yes`; it removes only what it created. The hosted
 workflow runs `make ci-container`, `make image-test` and `make setup-test`. No check needs a secret, and the tests of
-`make ci` use no network beyond loopback.
+`make ci` use no network beyond loopback. `tests/setup` runs the release path of `setup.sh` with a fake `curl` that
+serves a release's assets from a directory, and `tests/workflow` reads the workflows as files: every action pinned
+by its commit, and write permissions only in the release job.
+
+`make dist` cross-builds the release's binaries, both for each of the four platforms, into `dist/`, from the
+Dockerfile's `binaries` stage, so their flags are the image's; it needs Docker with BuildKit. The release workflow,
+`release.yml`, runs only on a tag `vX.Y.Z` or `vX.Y.Z-rc.N` that the owner pushes: the checks of `ci.yml` again, then,
+once the owner approves it in the environment `release`, `make dist`, the image for two platforms, the SBOMs,
+`SHA256SUMS` and the keyless signatures, and the release. [docs/release.md](release.md) says how to cut a release and
+how to verify one.
 The README's images are `docs/console/*.svg`, written from the console's own frames by its tests and compared by
 `go test ./...`; `go test ./internal/console/ui/guided -run TestShots -update` rewrites them.
 `tests/contract` runs the per-target cases against a live provider only when `STARGAITE_CONTRACT_BASE_URL` and

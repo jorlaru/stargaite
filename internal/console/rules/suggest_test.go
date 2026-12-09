@@ -78,3 +78,15 @@ func TestSuggestRebuildAndUpgrade(t *testing.T) {
 		}
 	}
 }
+
+// TestSuggestRelease: at a release, another running version is an upgrade,
+// which pulls the release's image, never a rebuild from source.
+func TestSuggestRelease(t *testing.T) {
+	want := []Suggestion{{"./setup.sh upgrade", "the proxy runs v0.1.0, this clone is release v0.2.0"}}
+	if got := Upgrades(Facts{Release: true, Running: "v0.1.0", Clone: "v0.2.0"}); !reflect.DeepEqual(got, want) {
+		t.Errorf("Upgrades = %+v, want %+v", got, want)
+	}
+	if got := Upgrades(Facts{Release: true, Running: "v0.2.0", Clone: "v0.2.0"}); got != nil {
+		t.Errorf("the release runs: Upgrades = %+v", got)
+	}
+}

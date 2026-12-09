@@ -231,9 +231,11 @@ them, `rules/rules.go:30`, `addproviders.go:452`, `alias.go:745`), renamed to me
 - Every action pinned by commit hash; the release job alone has `packages: write` and `id-token: write`; it runs only
   on a tag the owner pushes, never on a pull request.
 - **`setup.sh` from a release** (owner, §11): in a clone checked out at a release tag, `install` and `upgrade` use
-  the tag's image (`compose.yaml` already takes `STARGAITE_IMAGE`, pinned by digest) and download the tag's console
-  binary, checked against `SHA256SUMS`, instead of building both; a checksum that does not match stops with exit 1
-  and builds nothing. Outside a release tag (a branch, `--rebuild`), it builds as today.
+  the tag's image, pulled by the digest that the release's `image.txt` names (listed in the signed `SHA256SUMS`) and
+  tagged with the local name `compose.yaml` already gives it, so `STARGAITE_IMAGE` in `.env` is never written; and
+  they download the tag's console binary, checked against `SHA256SUMS`, instead of building both. A checksum that
+  does not match, or a download that fails, stops with exit 1 and builds nothing. Outside a release tag (a branch,
+  `--rebuild`), it builds as today.
 - `docs/` gains how to verify a release (`cosign verify` with the workflow's identity), and the README's Install
   section the release path first.
 - The first tag is `v0.1.0`, made by the owner after phase 8 passes.
@@ -283,13 +285,35 @@ Estimate, by file and helper, not compiled: the files that go hold 1,799 lines; 
 with the home loop, replies, rules and host code that goes with them, about **1,900 go**. The status, `cli`,
 `secret`, the fallback pick, the look and the back add about **900**. That leaves about **9,650**.
 
-## 11. Owner's decisions (2026-11-27)
+## 11. Owner's decisions (2026-11-27, 2026-12-09)
 
 1. **Recipes accepted**: what the removed tasks did is done by the CLI commands and recipes of §3, printed by the
    status where it applies; only "add a fallback" stays guided (§3.2).
 2. **Cap spending and Send traces go** to the CLI and `secret`.
 3. **Install from a release**: a release checkout uses the signed image and the checksummed console binary (§7).
 4. **The ceiling** is 10,000 lines plus the rule of §2.
+
+The owner's decisions of 2026-12-09, for C69:
+
+5. **The image at a release** is pulled as `<ref>@sha256:<digest>` from `image.txt` and tagged with the local image
+   name the console already uses; `STARGAITE_IMAGE` in `.env` is never written (§7).
+6. **No cosign in `setup.sh`**: `docs/release.md` documents the manual checks (`sha256sum -c`, `cosign verify-blob`
+   with the bundle, `cosign verify` of the image, the exact identity and the regexp form), and recommends immutable
+   releases and a ruleset that limits creating `v*` tags to admins, both settings with no code.
+7. **The release job runs in the environment `release`**, which the owner gives a required reviewer before the first
+   candidate (`docs/release.md`, "Cut a release").
+8. **A failed download at a release tag** (404 or the network) exits 1 with the hint that `git switch -c <name>`
+   builds from source; it never falls back to building. A checksum that does not match also exits 1 and builds
+   nothing.
+9. **`upgrade` at a release** only prints how to move to a newer tag (`git fetch --tags`,
+   `git tag -l 'v*' --sort=-v:refname`, `git checkout <tag>`, `./setup.sh upgrade`) when the release that runs is the
+   clone's: no new question or screen, and the console never fetches or checks out a tag.
+10. **Candidates** are `vX.Y.Z-rc.N`, published as GitHub prereleases and kept; there is no `latest` tag.
+11. **Two tags on one commit** (`v0.1.0-rc.1` and `v0.1.0`): at a release the version is the newest `v*` tag pointing
+    at `HEAD`, a final release ranking above its candidates
+    (`git -c versionsort.suffix=-rc tag --points-at HEAD --sort=-v:refname 'v*'`, the first that matches
+    `vX.Y.Z[-rc.N]`), used wherever `setup.sh` uses `STARGAITE_VERSION` there, so the downloaded console's
+    `--version` agrees; the console takes the same version as the clone's.
 
 ## 12. Ordered changes
 

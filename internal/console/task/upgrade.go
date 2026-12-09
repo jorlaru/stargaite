@@ -14,6 +14,10 @@ import (
 	"github.com/jorlaru/stargaite/internal/console/ui"
 )
 
+// newerRelease is how to move from a release to a newer one: the console
+// never fetches or checks out a tag (phase-8 design section 11).
+const newerRelease = "to move to a newer one: git fetch --tags, git tag -l 'v*' --sort=-v:refname lists them, git checkout <tag>, then ./setup.sh upgrade"
+
 func upgradeSteps() []ui.Step {
 	return []ui.Step{{ID: "check", Title: "check"}, {ID: "changes", Title: "what changes"}, {ID: "keep", Title: "previous image"},
 		{ID: "merge", Title: "fast-forward"}, {ID: "build", Title: "build"}, {ID: "backup", Title: "backup"}, {ID: "start", Title: "start and check"}}
@@ -37,13 +41,16 @@ type upgrading struct {
 // Nothing rolls back by itself, since a migration may be one-way: the way
 // back is said before the start. With rebuild, it builds the clone's own
 // version, fetching and merging nothing. At a terminal, the new console is
-// then exported, so the next ./setup.sh runs it at once.
+// then exported, so the next ./setup.sh runs it at once. At a release, which
+// setup.sh already downloaded the console of, it pulls the release's image
+// instead of fetching, merging and building, and exports nothing; when that
+// release runs, it says how to move to a newer one and changes nothing.
 func Upgrade(ctx context.Context, u *ui.UI, px *proxy.Proxy, h *host.Host) (string, error) {
 	g := &upgrading{rebuild: u.Given(ui.Question{ID: "rebuild", Flag: "rebuild"}), u: u, px: px, h: h}
 	if err := ready(ctx, u, h, "check"); err != nil {
 		return "", err
 	}
-	if !g.rebuild {
+	if !g.rebuild && h.Release == "" {
 		if res, err := g.check(ctx); res != "" || err != nil {
 			return res, err
 		}
@@ -53,6 +60,12 @@ func Upgrade(ctx context.Context, u *ui.UI, px *proxy.Proxy, h *host.Host) (stri
 		return "", fmt.Errorf("the running version was not read: %w", err)
 	}
 	g.running, g.clone = v.Version, h.CloneVersion(ctx)
+	if h.Release != "" && g.running == g.clone {
+		return "release " + g.clone + " runs; " + newerRelease, nil
+	}
+	if h.Release != "" && h.Commit(ctx, g.running) != "" {
+		g.old = g.running // the clone was checked out from it
+	}
 	switch {
 	case g.rebuild:
 		say(ctx, u, "the proxy runs "+g.running+"; this clone is at "+g.clone)
@@ -72,6 +85,9 @@ func Upgrade(ctx context.Context, u *ui.UI, px *proxy.Proxy, h *host.Host) (stri
 		"and the container recreated on the new version, which interrupts traffic briefly"
 	if g.rebuild {
 		what = "rebuilding: the image of this clone's version, " + g.clone + ", is built; then a backup of the store is taken " +
+			"and the container recreated on it, which interrupts traffic briefly"
+	} else if h.Release != "" {
+		what = "upgrading to release " + g.clone + ": its image is pulled; then a backup of the store is taken " +
 			"and the container recreated on it, which interrupts traffic briefly"
 	}
 	if err := confirm(ctx, u, "changes", what); err != nil {
@@ -94,7 +110,7 @@ func Upgrade(ctx context.Context, u *ui.UI, px *proxy.Proxy, h *host.Host) (stri
 		}
 	}
 	res, err := g.start(ctx)
-	if err != nil || !u.Asks() {
+	if err != nil || !u.Asks() || h.Release != "" {
 		return res, err
 	}
 	err = u.Work(ctx, ui.Question{ID: "export", Step: "start", Prompt: "exporting the new console into bin/"},
@@ -185,7 +201,7 @@ func (g *upgrading) legacyCopy(ctx context.Context) (string, error) {
 // end whatever is pressed, since one stopped halfway leaves files behind, so
 // it begins only once how to return is printed and the session goes on.
 func (g *upgrading) merge(ctx context.Context) error {
-	if g.rebuild {
+	if g.rebuild || g.h.Release != "" {
 		return nil
 	}
 	if err := g.u.Say(ctx, "if this stops before the new version starts, git reset --hard "+g.old+" returns the clone to where it was"); err != nil {
@@ -215,16 +231,20 @@ func (g *upgrading) merge(ctx context.Context) error {
 	return err
 }
 
-// build builds the clone's version under a work piece, which Esc stops.
+// build builds the clone's version, or pulls the release's image, under a
+// work piece, which Esc stops.
 func (g *upgrading) build(ctx context.Context) error {
-	say(ctx, g.u, "building version "+g.clone)
-	err := g.u.Work(ctx, ui.Question{ID: "build", Step: "build", Prompt: "building version " + g.clone + "; Esc stops it"},
-		func(ctx context.Context) error { return g.h.ComposeBuild(ctx, sayer(ctx, g.u), g.clone) })
+	what, noun, run := "building version "+g.clone, "build", func(ctx context.Context) error { return g.h.ComposeBuild(ctx, sayer(ctx, g.u), g.clone) }
+	if g.h.Release != "" {
+		what, noun, run = "pulling the image of release "+g.clone, "pull", func(ctx context.Context) error { return g.h.Pull(ctx, sayer(ctx, g.u)) }
+	}
+	say(ctx, g.u, what)
+	err := g.u.Work(ctx, ui.Question{ID: "build", Step: "build", Prompt: what + "; Esc stops it"}, run)
 	if err == nil {
 		return nil
 	}
-	failed := "the build failed or took over 20 minutes: " + g.running + " still runs, the store unchanged"
-	if !g.rebuild {
+	failed := "the " + noun + " failed or took over 20 minutes: " + g.running + " still runs, the store unchanged"
+	if g.old != "" {
 		failed += "; git reset --hard " + g.old + " returns the clone to it"
 	}
 	return said(ctx, g.u, err, failed)
@@ -249,7 +269,7 @@ func (g *upgrading) backup(ctx context.Context) error {
 // return.
 func (g *upgrading) notStarted(ctx context.Context, err error, why string) error {
 	back := "docker tag " + g.image + "-previous " + g.image + " returns to it"
-	if !g.rebuild {
+	if g.old != "" {
 		back = "docker tag " + g.image + "-previous " + g.image + " and git reset --hard " + g.old + " return to it"
 	}
 	return said(ctx, g.u, err, why+", so the new version was not started: "+g.running+" still runs, the store unchanged; "+back)
@@ -276,7 +296,7 @@ func said(ctx context.Context, u *ui.UI, err error, text string) error {
 // version and validate's verdict, as before.
 func (g *upgrading) start(ctx context.Context) (string, error) {
 	u, h := g.u, g.h
-	lines := append(wayBack(g.old, g.running, g.image, g.copy, g.rebuild), "starting version "+g.clone,
+	lines := append(wayBack(g.old, g.running, g.image, g.copy), "starting version "+g.clone,
 		"if this stops before the new version starts, docker compose up -d --no-build in this clone starts it")
 	for _, line := range lines {
 		if err := u.Say(ctx, line); err != nil {
@@ -341,16 +361,16 @@ func (g *upgrading) checked(ctx context.Context) bool {
 }
 
 // wayBack is the way back to the version that ran, from copy, the image
-// kept as <image>-previous, said once before the start: an upgrade adds the
-// reset of the clone, which the console never runs.
-func wayBack(old, running, image, copy string, rebuild bool) []string {
+// kept as <image>-previous, said once before the start: an upgrade that
+// moved the clone from old adds its reset, which the console never runs.
+func wayBack(old, running, image, copy string) []string {
 	lines := []string{"the way back to " + running + ", from this directory, losing what changed since the backup; " +
 		"with the new image, as the previous one may predate restore:",
 		"  docker compose stop",
 		"  docker compose run --rm --no-deps -T stargaite restore --yes - < " + rules.ShellWord(copy),
 		"  docker tag " + image + "-previous " + image,
 		"  docker compose up -d --no-build"}
-	if !rebuild {
+	if old != "" {
 		lines = append(lines, "and, before any later build, git reset --hard "+old+", which the console does not run")
 	}
 	return lines

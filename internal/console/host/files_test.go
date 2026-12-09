@@ -379,6 +379,7 @@ func TestOnChange(t *testing.T) {
 		"docker image inspect x": false, "docker info --format x": false, "id -un": false, "getent group 1": false,
 		"git rev-parse --git-dir": false, "git branch --show-current": false, "docker rmi x": true, "docker compose down": true, "git fetch --quiet": false, "git --no-pager log --oneline": false, "git merge-base --is-ancestor HEAD x": false,
 		"docker compose up -d --no-build": true, "docker compose stop": true, "docker compose restart": true, "docker image tag a b": true,
+		"docker pull --quiet x": true, "docker tag a b": true, "docker rmi ghcr.io/o/r@sha256:x": true,
 		"docker compose run --rm stargaite restore": true, "docker compose build": true, "git merge --ff-only": true, "chown -R 1:1 tls": true,
 	} {
 		f := strings.Fields(cmd)

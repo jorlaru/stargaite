@@ -142,11 +142,21 @@ func writePort(ctx context.Context, u *ui.UI, h *host.Host, line string, hasLine
 	return h.EnvSet("STARGAITE_PORT", strconv.Itoa(port))
 }
 
-// start builds and starts the container when none exists, recreates it
-// when its port changed, starts it when stopped, or keeps it; then it is
-// ready. Each wait is a work piece, which Esc stops.
+// start builds and starts the container when none exists, or at a release
+// pulls its image, recreates it when its port changed, starts it when
+// stopped, or keeps it; then it is ready. Each wait is a work piece, which
+// Esc stops.
 func start(ctx context.Context, u *ui.UI, h *host.Host, exists, runs, changed bool) error {
 	switch {
+	case !exists && h.Release != "":
+		say(ctx, u, "pulling the image of release "+h.CloneVersion(ctx)+" and starting it")
+		return u.Work(ctx, ui.Question{ID: "build", Step: "machine", Prompt: "pulling the release's image and starting the container"},
+			func(ctx context.Context) error {
+				if err := h.Pull(ctx, sayer(ctx, u)); err != nil {
+					return err
+				}
+				return h.Up(ctx, sayer(ctx, u), "--no-build")
+			})
 	case !exists:
 		version := h.CloneVersion(ctx)
 		say(ctx, u, "building and starting version "+version+" (the first build takes a few minutes)")

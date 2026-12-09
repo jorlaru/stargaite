@@ -337,6 +337,7 @@ func guidedSession(root context.Context, cancel context.CancelFunc, px *proxy.Pr
 	p := tea.NewProgram(guided.NewModel(version), opts...)
 	front := guided.NewFront(p, environ)
 	u := ui.New(front, answers).WithEnv(environ).WithTask(entry.Label)
+	task.Track(u, px, h)
 	session := func() int {
 		defer front.Done()
 		code, err := runOne(root, u, entry, px, h)

@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -46,6 +48,43 @@ type Host struct {
 		pause, try, bound time.Duration
 	}
 	readyCheck func(context.Context) error // one readiness check: Ready; tests replace it
+	changed    func()                      // told before each write; nil for none
+}
+
+// OnChange has h call f before each write to the machine: a file of the
+// clone, a backup, or a command that changes the containers, images or
+// clone (phase-8 design section 5.2).
+func (h *Host) OnChange(f func()) { h.changed = f }
+
+// mark tells OnChange's f of a write.
+func (h *Host) mark() {
+	if h.changed != nil {
+		h.changed()
+	}
+}
+
+// writes reports whether command name with args may change the machine:
+// anything but the reads the console runs. A docker compose exec is the
+// CLI, whose words the proxy weighs.
+func writes(name string, args []string) bool {
+	var words []string
+	for _, a := range args {
+		if !strings.HasPrefix(a, "-") {
+			words = append(words, a)
+		}
+	}
+	if name == "docker" && len(words) > 1 && (words[0] == "compose" || words[0] == "image") {
+		words = words[1:]
+	}
+	if len(words) == 0 {
+		return name != "hostname" && name != "id"
+	}
+	reads := map[string][]string{
+		"docker": {"ps", "logs", "config", "inspect", "info", "images", "version", "exec"},
+		"git":    {"fetch", "rev-parse", "log", "status", "describe", "merge-base", "rev-list", "ls-remote", "diff", "symbolic-ref", "branch"},
+		"getent": {"group", "passwd"},
+	}[name]
+	return !slices.Contains(reads, words[0]) || name == "git" && words[0] == "branch" && len(words) != 1
 }
 
 // New returns the clone at dir.

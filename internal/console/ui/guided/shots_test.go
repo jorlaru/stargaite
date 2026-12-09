@@ -183,6 +183,7 @@ func TestShotsFirstRun(t *testing.T) {
 		}
 	}
 	u, px := ui.New(tp, nil).WithTask(entry.Label), w.proxy()
+	task.Track(u, px, w.h)
 	done := make(chan runAdd, 1)
 	go func() {
 		res, err := u.Run(h.ctx, entry.Steps, func(ctx context.Context) (string, error) { return entry.Run(ctx, u, px, w.h) })

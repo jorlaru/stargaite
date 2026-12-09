@@ -29,6 +29,14 @@ type ended struct{ err error }
 func (e ended) Error() string        { return e.err.Error() }
 func (e ended) Is(target error) bool { return target == ErrEnd }
 
+// Track has every write or paid call through px or h mark u's stage
+// changed, which ends going back (phase-8 design section 5.2): the guided
+// session's wiring.
+func Track(u *ui.UI, px *proxy.Proxy, h *host.Host) {
+	px.OnChange(u.Changed)
+	h.OnChange(u.Changed)
+}
+
 // Entry is a subcommand: its label, its name, the value flags and the
 // boolean flags it takes, the answers it gives by question ID (Preset, never
 // a flag's), and its step table. A flag's name is the ID of the question it

@@ -30,6 +30,7 @@ type Copy struct {
 // every case, so a failure, even a kill, leaves nothing that is listed as a
 // copy. The error is the bare reason, for the caller's own sentence.
 func (h *Host) Backup(ctx context.Context, say func(string), version string, write func(io.Writer) (int64, error)) (Copy, error) {
+	h.mark()
 	if err := os.Mkdir(filepath.Join(h.Dir, "backups"), 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return Copy{}, err
 	}

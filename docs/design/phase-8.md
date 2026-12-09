@@ -205,6 +205,9 @@ The owner chose Esc = the previous question. Tasks are straight Go code that ask
    `export`, `list`, `show`, `explain`, `validate`, `apply --dry-run`, `presets`, `version`, `telemetry status`, a
    provider's model list, the free key check. A paid step's "Check it" is a change, marked before its first call;
    `keys create` and `keys rotate` are changes.
+   *As built (C68):* Make an alias adds its new targets (or sets a listed target's prices) before its paid step,
+   whose count reads them as published, so from the paid step Esc leaves; asking it first would compute the calls
+   from the plan (one per added target), left for later.
 6. Secret answers are kept in memory for the stage's replay only and dropped when it ends.
 7. **Reveal** (the key shown once) ignores Esc, and its first Ctrl-C warns that the key will not be shown again.
 

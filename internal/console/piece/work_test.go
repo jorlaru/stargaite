@@ -39,3 +39,15 @@ func TestWorkSeconds(t *testing.T) {
 		t.Errorf("view %q", v)
 	}
 }
+
+// TestWorkBackKeys: during a replay Esc goes back, and the keys line says so.
+func TestWorkBackKeys(t *testing.T) {
+	q := workQuestion()
+	q.Back = true
+	if v := read(Work(q).View(80, 20)); !strings.HasSuffix(v, "esc back  ctrl+c quit") {
+		t.Errorf("view %q", v)
+	}
+	if _, a := send(t, Work(q), keyEsc); a == nil || !errors.Is(a.Err, ui.ErrBack) {
+		t.Errorf("esc: %+v; want ErrBack", a)
+	}
+}

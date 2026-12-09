@@ -1190,3 +1190,27 @@ func TestHelp(t *testing.T) {
 		t.Fatal("a failing --help is no error")
 	}
 }
+
+// TestReadsAllowlist: only the allowlist of reads goes without a change
+// (phase-8 design section 5.2).
+func TestReadsAllowlist(t *testing.T) {
+	for args, want := range map[string]bool{
+		"version --json": true, "providers list --json": true, "models show --json -- a": true, "models explain --json -- a": true,
+		"providers presets --json": true, "export --json": true, "validate --json": true, "telemetry status --json": true,
+		"--help": true, "apply --json --dry-run -f -": true,
+		"providers add --json --base-url u -- list": false, "targets add --json -- p/m": false, "keys create --json -- app": false,
+		"keys rotate --json -- app": false, "apply --json -f -": false, "keys revoke list --json": false, "models set show --json": false, "targets verify --json -- p/m": false, "telemetry test --json": false,
+	} {
+		if got := reads(strings.Fields(args)); got != want {
+			t.Errorf("reads(%q) = %v", args, got)
+		}
+	}
+	changes := 0
+	p := New(func(context.Context, []string, io.Reader, io.Writer, io.Writer) (int, error) { return 0, nil })
+	p.OnChange(func() { changes++ })
+	_, _, _ = p.call(t.Context(), "providers list", nil, nil)
+	_, _, _ = p.call(t.Context(), "targets add", nil, nil, "p/m")
+	if changes != 1 {
+		t.Errorf("%d changes; want 1", changes)
+	}
+}

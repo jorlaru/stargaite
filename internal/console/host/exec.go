@@ -336,6 +336,7 @@ func (h *Host) RemoveImage(ctx context.Context, say func(string), tag string) (s
 // RemoveConsole removes bin/stargaite-console; one already gone is no
 // error. The running console keeps its open file.
 func (h *Host) RemoveConsole() error {
+	h.mark()
 	err := os.Remove(filepath.Join(h.Dir, "bin", "stargaite-console"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -434,6 +435,9 @@ func (h *Host) AdminEnv() ([]string, error) {
 // then the child is killed killDelay later; once it is reaped, whatever is
 // left of the group is killed.
 func (h *Host) run(ctx context.Context, env []string, stdin io.Reader, stdout, stderr io.Writer, name string, args ...string) (int, error) {
+	if writes(name, args) {
+		h.mark()
+	}
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = h.Dir
 	cmd.Env = append(os.Environ(), env...)

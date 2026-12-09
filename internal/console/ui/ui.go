@@ -21,6 +21,10 @@ import (
 // ErrLeave is Esc on a question: the reader leaves the task.
 var ErrLeave = errors.New("left the task")
 
+// ErrBack is Esc on a question with one before it in the stage: the reader
+// goes back to that one (phase-8 design section 5.2).
+var ErrBack = errors.New("back one question")
+
 // ErrQuit is Ctrl-C: the reader quits the console.
 var ErrQuit = errors.New("quit")
 
@@ -101,6 +105,7 @@ type Question struct {
 	Item                   string             // the item a per-item flag answers
 	Other                  string             // multi-pick: from the flags, an item that is no option is taken as typed
 	Bar                    Bar                // set by UI before Front.Ask
+	Back                   bool               // set by UI: Esc goes back one question
 }
 
 // Front asks the reader. Show gets text already cleaned.
@@ -120,10 +125,22 @@ type UI struct {
 	inTask  bool
 	outer   []Step            // inside Stages: the table drawn as the bar; nil otherwise
 	at      map[string]string // inside Stages: the outer step of each inner one; nil in a nested Run
-	stage   int               // inside Stages: the outer step last drawn
+	drawn   int               // inside Stages: the outer step last drawn
 	session *paid.Session     // the run's paid calls; only Paid opens a step on it
 	task    string            // the session's task, named in the bar
+	st      *stage            // the stage running; nil outside a task
 }
+
+// stage is one Run, or one part of Stages, for going back (design section
+// 5.2): rec is the answers given at the front, or replayed; queue is what a
+// replay has left to give; while replay, nothing is printed.
+type stage struct {
+	rec, queue      []given
+	replay, changed bool
+}
+
+// given is one answer of a stage: secrets too, kept until the stage ends.
+type given struct{ id, item, value string }
 
 // bareUse is the item, and the prompt it asked, that a per-item flag given
 // without pairs answered first.
@@ -181,7 +198,73 @@ func (u *UI) Run(ctx context.Context, steps []Step, fn func(context.Context) (st
 	savedSteps, savedIn, savedAt := u.steps, u.inTask, u.at
 	u.steps, u.inTask, u.at = steps, true, nil
 	defer func() { u.steps, u.inTask, u.at = savedSteps, savedIn, savedAt }()
+	if !savedIn {
+		return u.stage(ctx, fn)
+	}
 	return fn(ctx)
+}
+
+// stage runs fn as a stage: on ErrBack it runs again from its start, its
+// answers but the last replayed. Once it ends, the stage around it counts
+// as changed, so going back never crosses into it.
+func (u *UI) stage(ctx context.Context, fn func(context.Context) (string, error)) (string, error) {
+	outer := u.st
+	u.st = &stage{}
+	defer func() {
+		if u.st = outer; outer != nil {
+			outer.changed = true
+		}
+	}()
+	for {
+		out, err := fn(ctx)
+		if !errors.Is(err, ErrBack) {
+			return out, err
+		}
+		// Esc during a replay is one more step back: from all it was to give.
+		all := append(u.st.rec, u.st.queue...)
+		if len(all) == 0 || u.st.changed {
+			return "", ErrLeave
+		}
+		u.st = &stage{queue: all[:len(all)-1], replay: true}
+	}
+}
+
+// Changed marks the stage changed: a write or a paid call is under way, so
+// Esc leaves from now on, and a replay stops.
+func (u *UI) Changed() {
+	if u.st != nil {
+		u.st.changed, u.st.queue, u.st.replay = true, nil, false
+	}
+}
+
+// replayed is the replay's next answer when it answers q, by ID and item;
+// otherwise the replay has nothing more to give.
+func (u *UI) replayed(q Question) (string, bool) {
+	if u.st == nil || len(u.st.queue) == 0 || u.st.queue[0].id != q.ID || u.st.queue[0].item != q.Item {
+		if u.st != nil {
+			u.st.queue = nil
+		}
+		return "", false
+	}
+	a := u.st.queue[0].value
+	u.st.queue = u.st.queue[1:]
+	return a, true
+}
+
+// askFront asks q at the front, where Esc goes back when the stage has an
+// answer and no change. A replay ends here, said once: lines print again.
+func (u *UI) askFront(ctx context.Context, q Question) (string, error) {
+	if u.st != nil {
+		back := u.st.replay
+		u.st.replay, u.st.queue = false, nil
+		q.Back = len(u.st.rec) > 0 && !u.st.changed
+		if back {
+			if err := u.show(ctx, RoleActivity, "back to: "+q.Prompt); err != nil {
+				return "", err
+			}
+		}
+	}
+	return u.front.Ask(ctx, q)
 }
 
 // Stages runs fn, a task with its own step table steps, inside the task now
@@ -189,12 +272,12 @@ func (u *UI) Run(ctx context.Context, steps []Step, fn func(context.Context) (st
 // and drawn at the outer step at[q.Step]. A Run nested in fn keeps the bar at
 // the stage last drawn. The outer table comes back on return.
 func (u *UI) Stages(ctx context.Context, at map[string]string, steps []Step, fn func(context.Context) (string, error)) (string, error) {
-	outer, savedAt, stage, savedSteps, savedIn := u.outer, u.at, u.stage, u.steps, u.inTask
+	outer, savedAt, drawn, savedSteps, savedIn := u.outer, u.at, u.drawn, u.steps, u.inTask
 	u.outer, u.at, u.steps, u.inTask = u.steps, at, steps, true
 	defer func() {
-		u.outer, u.at, u.stage, u.steps, u.inTask = outer, savedAt, stage, savedSteps, savedIn
+		u.outer, u.at, u.drawn, u.steps, u.inTask = outer, savedAt, drawn, savedSteps, savedIn
 	}()
-	return fn(ctx)
+	return u.stage(ctx, fn)
 }
 
 // RunWith is Run with presets answering questions by ID for this run only,
@@ -255,13 +338,16 @@ func (u *UI) Secret(ctx context.Context, q Question) (string, error) {
 	case given:
 		v, err = u.variable(q.Flag, name)
 	default:
-		v, err = u.front.Ask(ctx, q)
+		var ok bool
+		if v, ok = u.replayed(q); !ok {
+			v, err = u.askFront(ctx, q)
+		}
 	}
 	if err == nil {
 		err = Storable(q.Prompt, v)
 	}
 	if err == nil && !given {
-		err = u.record(ctx, q, "(hidden)")
+		err = u.record(ctx, q, v, "(hidden)")
 	}
 	if err != nil {
 		return "", err
@@ -292,6 +378,7 @@ func (u *UI) Work(ctx context.Context, q Question, fn func(context.Context) erro
 	if err != nil {
 		return err
 	}
+	q.Back = u.st != nil && u.st.replay && len(u.st.rec)+len(u.st.queue) > 0 // Esc during a replay is one more step back
 	wctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	front, asked := u.front, make(chan error, 1)
@@ -305,13 +392,18 @@ func (u *UI) Work(ctx context.Context, q Question, fn func(context.Context) erro
 	err = fn(wctx)
 	cancel()
 	if a := <-asked; pressed(a) {
+		if errors.Is(a, ErrBack) && u.st.changed { // fn wrote: no going back past it
+			return ErrLeave
+		}
 		return a
 	}
 	return err
 }
 
 // pressed reports whether err is the reader leaving or quitting.
-func pressed(err error) bool { return errors.Is(err, ErrLeave) || errors.Is(err, ErrQuit) }
+func pressed(err error) bool {
+	return errors.Is(err, ErrLeave) || errors.Is(err, ErrQuit) || errors.Is(err, ErrBack)
+}
 
 // Reveal shows q.Value until the reader confirms storing it. It never takes
 // an answer from the flags: showing is the point.
@@ -346,16 +438,20 @@ func (u *UI) Paid(ctx context.Context, q Question, calls int) (*paid.Budget, err
 	if err != nil {
 		return nil, err
 	}
-	a, err := u.front.Ask(ctx, q)
+	a, ok := u.replayed(q)
+	if !ok {
+		a, err = u.askFront(ctx, q)
+	}
 	switch {
 	case err != nil:
 		return nil, err
 	case a == "not now":
-		return nil, u.record(ctx, q, labels[1])
+		return nil, u.record(ctx, q, a, labels[1])
 	case a != "check":
 		return nil, fmt.Errorf("ui: question %s: %s is not one of check, not now", q.ID, a)
 	}
-	if err := u.record(ctx, q, labels[0]); err != nil {
+	u.Changed() // before the first call: Esc leaves from here
+	if err := u.record(ctx, q, a, labels[0]); err != nil {
 		return nil, err
 	}
 	return u.session.Open(calls)
@@ -376,16 +472,27 @@ func (u *UI) Show(ctx context.Context, text string) error {
 	return u.show(ctx, RoleActivity, MultiLine(text))
 }
 
-// show hands text, already cleaned, to the front in role.
+// show hands text, already cleaned, to the front in role; a replay prints
+// nothing, its lines are on screen already.
 func (u *UI) show(ctx context.Context, role Role, text string) error {
+	if u.st != nil && u.st.replay {
+		return nil
+	}
 	if f, ok := u.front.(roleFront); ok {
 		return f.ShowAs(ctx, role, text)
 	}
 	return u.front.Show(ctx, text)
 }
 
-// record keeps q, answered at the front, on screen with shown, cleaned.
-func (u *UI) record(ctx context.Context, q Question, shown string) error {
+// record keeps q's answer a, given at the front or replayed, for going
+// back, and keeps q on screen with shown, cleaned, unless replayed.
+func (u *UI) record(ctx context.Context, q Question, a, shown string) error {
+	if u.st != nil {
+		u.st.rec = append(u.st.rec, given{q.ID, q.Item, a})
+		if u.st.replay {
+			return nil
+		}
+	}
 	if f, ok := u.front.(recordFront); ok {
 		return f.Record(ctx, q, cmp.Or(OneLine(shown), "(empty)"))
 	}
@@ -438,9 +545,9 @@ func (u *UI) prepare(q Question) (Question, error) {
 // step, or at the stage last drawn in a nested Run.
 func (u *UI) outerBar(step string) Bar {
 	if u.at != nil {
-		u.stage = slices.IndexFunc(u.outer, func(s Step) bool { return s.ID == u.at[step] })
+		u.drawn = slices.IndexFunc(u.outer, func(s Step) bool { return s.ID == u.at[step] })
 	}
-	bar := Bar{Task: u.task, Current: u.stage}
+	bar := Bar{Task: u.task, Current: u.drawn}
 	for _, s := range u.outer {
 		bar.Titles = append(bar.Titles, s.Title)
 	}
@@ -469,8 +576,14 @@ func (u *UI) ask(ctx context.Context, q Question) (string, error) {
 		}
 		return a, nil
 	}
+	if a, ok := u.replayed(q); ok {
+		a = orDefault(q, a)
+		if isOption(q, a, false) == nil && (q.Check == nil || q.Check(a) == nil) {
+			return a, u.record(ctx, q, a, shown(q, a))
+		}
+	}
 	for asks := 1; ; asks++ {
-		a, err := u.front.Ask(ctx, q)
+		a, err := u.askFront(ctx, q)
 		if err != nil {
 			return "", err
 		}
@@ -482,7 +595,7 @@ func (u *UI) ask(ctx context.Context, q Question) (string, error) {
 			err = q.Check(a)
 		}
 		if err == nil {
-			return a, u.record(ctx, q, shown(q, a))
+			return a, u.record(ctx, q, a, shown(q, a))
 		}
 		if asks == maxAsks {
 			return "", err

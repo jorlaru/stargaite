@@ -384,8 +384,8 @@ func TestAddProvidersNoYes(t *testing.T) {
 	if !errors.As(err, &usage) || !strings.HasPrefix(err.Error(), "missing --yes: writing compose.override.yaml with host_gateway=1"+recreateTail) {
 		t.Fatalf("err = %v", err)
 	}
-	if got := w.cli(); len(got) != 3 || !strings.HasPrefix(got[2], "providers add ") {
-		t.Errorf("CLI calls: %q", got)
+	if got := w.cli(); len(got) != 2 || slices.ContainsFunc(got, func(c string) bool { return strings.HasPrefix(c, "providers add ") }) {
+		t.Errorf("CLI calls: %q; a No adds no provider: writes come last", got)
 	}
 	if w.ups() != 0 || !maps.Equal(files, w.files()) {
 		t.Errorf("ups %d, files %q", w.ups(), w.files())

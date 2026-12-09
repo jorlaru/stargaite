@@ -65,3 +65,31 @@ func TestReadyNoContainer(t *testing.T) {
 		t.Fatalf("err = %v, %d readiness checks", err, checks.Load())
 	}
 }
+
+// TestTrackMarksHostWrites: with Track wired, a host write (.env here) ends
+// going back, so the question after it leaves on Esc; without one, it goes back.
+func TestTrackMarksHostWrites(t *testing.T) {
+	for _, write := range []bool{false, true} {
+		w := newWorld(t)
+		s := &scripted{answers: map[string][]string{"a": {"1"}, "b": {"2"}}}
+		u := ui.New(s, nil)
+		Track(u, w.proxy(), w.h)
+		_, err := u.Run(t.Context(), []ui.Step{{ID: "s", Title: "S"}}, func(ctx context.Context) (string, error) {
+			if _, err := u.Text(ctx, ui.Question{ID: "a", Step: "s", Prompt: "a"}); err != nil {
+				return "", err
+			}
+			if write {
+				if err := w.h.EnvSet("STARGAITE_TEST", "1"); err != nil {
+					return "", err
+				}
+			}
+			return u.Text(ctx, ui.Question{ID: "b", Step: "s", Prompt: "b"})
+		})
+		if err != nil || len(s.questions) != 2 {
+			t.Fatalf("write %v: %v, asked %v", write, err, s.asked)
+		}
+		if back := s.questions[1].Back; back == write {
+			t.Errorf("write %v: b asked with Back %v", write, back)
+		}
+	}
+}

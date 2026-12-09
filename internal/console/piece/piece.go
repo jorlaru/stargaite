@@ -39,16 +39,21 @@ func leaveOrQuit(q ui.Question, key string) *Answer {
 	switch {
 	case key == "ctrl+c":
 		return &Answer{Err: ui.ErrQuit}
+	case key == "esc" && q.Back:
+		return &Answer{Err: ui.ErrBack}
 	case key == "esc" && q.Step != "":
 		return &Answer{Err: ui.ErrLeave}
 	}
 	return nil
 }
 
-// footer is a piece's keys line: its own keys, then Esc inside a task, and
-// Ctrl-C.
+// footer is a piece's keys line: its own keys, then Esc inside a task, back
+// or leave, and Ctrl-C.
 func footer(q ui.Question, own ...string) string {
-	if q.Step != "" {
+	switch {
+	case q.Back:
+		own = append(own, "esc", "back")
+	case q.Step != "":
 		own = append(own, "esc", "leave")
 	}
 	return keys(append(own, "ctrl+c", "quit")...)

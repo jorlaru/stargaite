@@ -362,3 +362,28 @@ func TestRestoreOverride(t *testing.T) {
 		t.Fatalf("an override that was not there is: %v", err)
 	}
 }
+
+// TestOnChange: a file written, or a command that changes the machine, is
+// told before it runs; a read is not (phase-8 design section 5.2).
+func TestOnChange(t *testing.T) {
+	h, changes := New(t.TempDir()), 0
+	h.OnChange(func() { changes++ })
+	if _, _, err := h.EnvGet("A"); err != nil || changes != 0 {
+		t.Fatalf("a read: %v, %d changes", err, changes)
+	}
+	if err := h.EnvSet("A", "1"); err != nil || changes == 0 {
+		t.Fatalf("a write: %v, %d changes", err, changes)
+	}
+	for cmd, want := range map[string]bool{
+		"docker compose ps -q": false, "docker compose logs --tail 30 stargaite": false, "docker compose exec -T stargaite stargaite targets rm": false,
+		"docker image inspect x": false, "docker info --format x": false, "id -un": false, "getent group 1": false,
+		"git rev-parse --git-dir": false, "git branch --show-current": false, "docker rmi x": true, "docker compose down": true, "git fetch --quiet": false, "git --no-pager log --oneline": false, "git merge-base --is-ancestor HEAD x": false,
+		"docker compose up -d --no-build": true, "docker compose stop": true, "docker compose restart": true, "docker image tag a b": true,
+		"docker compose run --rm stargaite restore": true, "docker compose build": true, "git merge --ff-only": true, "chown -R 1:1 tls": true,
+	} {
+		f := strings.Fields(cmd)
+		if got := writes(f[0], f[1:]); got != want {
+			t.Errorf("writes(%q) = %v", cmd, got)
+		}
+	}
+}

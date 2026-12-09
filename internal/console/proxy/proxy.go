@@ -17,6 +17,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -52,6 +53,24 @@ type Proxy struct {
 	run         Runner
 	grace       time.Duration // stopGrace; tests shorten the fields, never the constants
 	backupBound time.Duration // backupBound
+	changed     func()        // told before a command off the allowlist of reads; nil for none
+}
+
+// OnChange has p call f before each command that may change the proxy:
+// anything off the allowlist of reads (phase-8 design section 5.2).
+func (p *Proxy) OnChange(f func()) { p.changed = f }
+
+// reads reports whether args, by the words before --json, are one of the
+// CLI's reads (internal/cli/cli.go, its commands that only get).
+func reads(args []string) bool {
+	head := args
+	if i := slices.Index(args, "--json"); i >= 0 {
+		head = args[:i]
+	}
+	words := strings.Join(head, " ")
+	return slices.Contains([]string{"--help", "version", "validate", "export", "telemetry status", "usage show", "settings show",
+		"providers list", "providers show", "providers presets", "models list", "models show", "models explain",
+		"targets list", "targets show", "keys list", "keys show"}, words) || words == "apply" && slices.Contains(args, "--dry-run")
 }
 
 // New returns a Proxy that calls the CLI through run.
@@ -425,6 +444,9 @@ func (c VerifyCall) line() string {
 // code. A runner error, the context ending or an answer over 8 MiB is an
 // error, whatever the exit code.
 func (p *Proxy) exec(ctx context.Context, args []string, stdin io.Reader) ([]byte, int, error) {
+	if p.changed != nil && !reads(args) {
+		p.changed()
+	}
 	var out capped
 	code, err := p.run(ctx, args, stdin, &out, io.Discard)
 	switch {

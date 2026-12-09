@@ -144,6 +144,37 @@ func TestPickEscInTaskLeaves(t *testing.T) {
 	}
 }
 
+// TestEscBackOrLeave: where the UI says Esc goes back, the keys line says
+// "esc back" and Esc answers ErrBack; elsewhere in a task, "esc leave".
+func TestEscBackOrLeave(t *testing.T) {
+	q := hundred("model")
+	q.Back = true
+	if v := read(Pick(q).View(80, 24)); !strings.HasSuffix(v, "esc back  ctrl+c quit") {
+		t.Errorf("footer:\n%s", v)
+	}
+	if _, a := send(t, Pick(q), keyEsc); a == nil || !errors.Is(a.Err, ui.ErrBack) {
+		t.Errorf("answer %+v; want ErrBack", a)
+	}
+	q.Back = false
+	if v := read(Pick(q).View(80, 24)); !strings.HasSuffix(v, "esc leave  ctrl+c quit") {
+		t.Errorf("footer:\n%s", v)
+	}
+	two := []ui.Option{{Value: "yes", Label: "Yes"}, {Value: "no", Label: "No"}}
+	for name, p := range map[string]Piece{
+		"secret":  Secret(ui.Question{ID: "k", Step: "key", Prompt: "K", Back: true}),
+		"confirm": Confirm(ui.Question{ID: "c", Step: "key", Prompt: "sure?", Options: two, Back: true}),
+		"paid":    Paid(ui.Question{ID: "p", Step: "key", Prompt: "1 paid call", Options: two, Back: true}),
+	} {
+		if _, a := send(t, p, keyEsc); a == nil || !errors.Is(a.Err, ui.ErrBack) {
+			t.Errorf("%s: answer %+v; want ErrBack", name, a)
+		}
+	}
+	text := ui.Question{ID: "n", Step: "name", Prompt: "a name", Back: true}
+	if v := read(Text(text).View(80, 24)); !strings.HasSuffix(v, "esc back  ctrl+c quit") {
+		t.Errorf("text footer:\n%s", v)
+	}
+}
+
 func TestPickCtrlCQuits(t *testing.T) {
 	for _, step := range []string{"", "model"} {
 		_, a := send(t, Pick(hundred(step)), keyCtrlC)

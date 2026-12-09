@@ -1105,8 +1105,8 @@ func TestSetupNoTTY(t *testing.T) {
 		{[]string{"secret", "A_KEY", "sk-typed-value"}, "give variable names only (letters, digits, _): each value is typed hidden, or read from standard input", nil},
 		{[]string{"secret", "STARGAITE_PORT"}, "STARGAITE_PORT belongs to the console: ./setup.sh install and remote set it", nil},
 		{[]string{"secret", "A_KEY", "--value", "x"}, "unknown flag --value", nil},
-		{[]string{"provider", "--provider", "ollama"}, "missing --yes: writing compose.override.yaml with host_gateway=1", []string{"providers presets", "providers list",
-			"providers add --base-url http://host.docker.internal:11434/v1 --allow-private-network -- ollama"}},
+		// Writes come last (phase-8 design section 5.2): a missing --yes adds no provider.
+		{[]string{"provider", "--provider", "ollama"}, "missing --yes: writing compose.override.yaml with host_gateway=1", []string{"providers presets", "providers list"}},
 		{[]string{"alias", "--provider", "acme", "--alias", "other"}, "missing --model", []string{"models list", "providers list"}},
 		{[]string{"status", "--json"}, "unknown flag --json", nil},
 		{[]string{"key", "extra"}, "unexpected argument: extra", nil},

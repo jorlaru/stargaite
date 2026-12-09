@@ -47,6 +47,7 @@ type picked struct {
 	added    bool
 	findings []proxy.Finding
 	outcome  string
+	add      []string // the flags of its providers add, still to run; nil once listed
 }
 
 // adding is one run of Add providers.
@@ -92,11 +93,7 @@ func AddProviders(ctx context.Context, u *ui.UI, px *proxy.Proxy, h *host.Host) 
 		}
 		chosen = append(chosen, p)
 	}
-	urls := make([]string, len(chosen))
-	for i, p := range chosen {
-		urls[i] = p.res.BaseURL
-	}
-	wrote, err := r.write(ctx, urls, writes)
+	wrote, err := r.write(ctx, chosen, writes)
 	if err != nil {
 		return "", err
 	}
@@ -204,71 +201,85 @@ func distinct(names []string) []string {
 	return out
 }
 
-// provider is n as listed, or adds it, from its preset or as another
-// compatible service, with the questions each asks.
+// provider is n as listed, or as it will be added, from its preset or as
+// another compatible service, with the questions each asks.
 func (r *adding) provider(ctx context.Context, n string) (*picked, error) {
 	if p, ok := r.listedAs(n); ok {
 		say(ctx, r.u, "provider "+n+" exists; kept")
 		return &picked{name: n, res: p}, nil
 	}
-	url, flags, err := r.describe(ctx, n)
+	res, flags, err := r.describe(ctx, n)
 	if err != nil {
 		return nil, err
 	}
-	url, private, err := r.reach(ctx, n, url, " (Ollama binds 127.0.0.1 unless OLLAMA_HOST=0.0.0.0)")
+	res.Name = n
+	res.BaseURL, res.AllowPrivateNetwork, err = r.reach(ctx, n, res.BaseURL, " (Ollama binds 127.0.0.1 unless OLLAMA_HOST=0.0.0.0)")
 	if err != nil {
 		return nil, err
 	}
-	if private {
+	if res.AllowPrivateNetwork {
 		flags = append(flags, "--allow-private-network")
 	}
-	say(ctx, r.u, "adding provider "+n)
-	var change proxy.ProviderChange
-	if err := r.px.Call(ctx, &change, "providers add", append([]string{"--base-url", url}, flags...), n); err != nil {
-		return nil, err
+	return &picked{name: n, res: res, add: append([]string{"--base-url", res.BaseURL}, flags...)}, nil
+}
+
+// add runs p's providers add, when it has one, and takes the provider as
+// published and its findings.
+func (r *adding) add(ctx context.Context, p *picked) error {
+	if p.add == nil {
+		return nil
 	}
-	p := &picked{name: n, res: change.Resource, added: true}
+	say(ctx, r.u, "adding provider "+p.name)
+	var change proxy.ProviderChange
+	if err := r.px.Call(ctx, &change, "providers add", p.add, p.name); err != nil {
+		return err
+	}
+	p.res, p.added, p.add = change.Resource, true, nil
 	for _, f := range change.Findings {
-		if f.Resource == "providers/"+n {
+		if f.Resource == "providers/"+p.name {
 			p.findings = append(p.findings, f)
 		}
 	}
-	return p, nil
+	return nil
 }
 
-// describe is n's base URL and the flags that declare it: a preset's own URL
-// unless it has none or the flags give one; for another service, its
-// protocol, URL and credential variable, asked.
-func (r *adding) describe(ctx context.Context, n string) (string, []string, error) {
+// describe is n as it will be declared, protocol, base URL and credential
+// variable, and the flags that declare it: a preset's own URL unless it has
+// none or the flags give one; for another service, all three asked.
+func (r *adding) describe(ctx context.Context, n string) (proxy.Provider, []string, error) {
 	urlQ := ui.Question{ID: "base-url", Flag: "base-url", Step: "add", Prompt: "its base URL",
 		Check: userinfo("the base URL", "its key is asked hidden")}
 	if p, ok := r.presetAs(n); ok {
+		res := proxy.Provider{Protocol: p.Protocol, BaseURL: p.BaseURL, APIKeyEnv: p.APIKeyEnv}
 		if p.BaseURL != "" && !r.u.Given(urlQ) {
-			return p.BaseURL, nil, nil
+			return res, nil, nil
 		}
 		urlQ.Prompt = "the base URL of " + n
-		url, err := r.u.Text(ctx, urlQ)
-		return url, nil, err
+		var err error
+		res.BaseURL, err = r.u.Text(ctx, urlQ)
+		return res, nil, err
 	}
 	say(ctx, r.u, n+" is not a preset: another OpenAI- or Anthropic-compatible service")
 	protocol, err := r.u.Pick(ctx, ui.Question{ID: "protocol", Flag: "protocol", Step: "add", Prompt: "its protocol",
 		Options: []ui.Option{{Value: "openai", Label: "openai"}, {Value: "anthropic", Label: "anthropic"}}, Default: "openai", HasDefault: true})
 	if err != nil {
-		return "", nil, err
+		return proxy.Provider{}, nil, err
 	}
 	url, err := r.u.Text(ctx, urlQ)
 	if err != nil {
-		return "", nil, err
+		return proxy.Provider{}, nil, err
 	}
 	variable, err := r.u.Text(ctx, ui.Question{ID: "api-key-env", Flag: "api-key-env", Step: "add",
 		Prompt: "the variable for its credential, or none", Default: variableOf(n, "_API_KEY"), HasDefault: true})
+	res := proxy.Provider{Protocol: protocol, BaseURL: url}
 	if err != nil {
-		return "", nil, err
+		return res, nil, err
 	}
 	if variable == "none" {
-		return url, []string{"--protocol", protocol, "--billing", "none"}, nil
+		return res, []string{"--protocol", protocol, "--billing", "none"}, nil
 	}
-	return url, []string{"--api-key-env", variable, "--protocol", protocol, "--billing", "pay_per_use"}, nil
+	res.APIKeyEnv = variable
+	return res, []string{"--api-key-env", variable, "--protocol", protocol, "--billing", "pay_per_use"}, nil
 }
 
 // variableOf is n as setup.sh names a variable after it: upper-cased, every
@@ -343,10 +354,15 @@ func (r *adding) keep(ctx context.Context, v string) (bool, error) {
 	return true, nil
 }
 
-// write agrees every change, then makes them: the keys to .env, then the
-// host-gateway line to the override when one of urls is on the host's
-// bridge address. It reports whether it wrote anything.
-func (r *adding) write(ctx context.Context, urls []string, writes []envWrite) (bool, error) {
+// write agrees every change, then makes them, after every question (phase-8
+// design section 5.2): the providers not yet added, the keys to .env, then
+// the host-gateway line to the override when a provider of chosen is on the
+// host's bridge address. It reports whether it wrote to a file.
+func (r *adding) write(ctx context.Context, chosen []*picked, writes []envWrite) (bool, error) {
+	urls := make([]string, len(chosen))
+	for i, p := range chosen {
+		urls[i] = p.res.BaseURL
+	}
 	o, gateway, err := r.gateway(urls)
 	if err != nil {
 		return false, err
@@ -364,6 +380,11 @@ func (r *adding) write(ctx context.Context, urls []string, writes []envWrite) (b
 	}
 	if err != nil {
 		return false, err
+	}
+	for _, p := range chosen {
+		if err := r.add(ctx, p); err != nil {
+			return false, err
+		}
 	}
 	for _, w := range writes {
 		if err := r.h.EnvSet(w.name, w.value); err != nil {

@@ -38,6 +38,7 @@ type addWorld struct {
 	log      string
 	mu       sync.Mutex
 	requests int
+	adds     int  // providers add calls
 	stall    bool // the model list answers nothing until its request ends
 }
 
@@ -78,6 +79,11 @@ func newAddWorld(t *testing.T, up string) *addWorld {
 	}
 	env := admintest.Server(t)
 	w.px = proxy.New(func(_ context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+		if len(args) > 1 && args[0] == "providers" && args[1] == "add" {
+			w.mu.Lock()
+			w.adds++
+			w.mu.Unlock()
+		}
 		if stdin == nil {
 			stdin = strings.NewReader("")
 		}
@@ -113,6 +119,7 @@ func runTask(h *harness, label string, px *proxy.Proxy, hst *host.Host, answers 
 		}
 	}
 	u := ui.New(h.front, answers)
+	task.Track(u, px, hst)
 	done := make(chan runAdd, 1)
 	go func() {
 		res, err := u.Run(h.ctx, entry.Steps, func(ctx context.Context) (string, error) { return entry.Run(ctx, u, px, hst) })
@@ -226,21 +233,6 @@ func TestGuidedAddProviders(t *testing.T) {
 	}
 	if !slices.Equal(bars, []string{"which", "add", "key", "write", "recreate"}) {
 		t.Errorf("the step bar went %q", bars)
-	}
-}
-
-func TestGuidedAddProvidersEscAtKey(t *testing.T) {
-	h := start(t)
-	w := newAddWorld(t, ":")
-	env := w.env(t)
-	done := w.add(h, nil)
-	w.toKey(h)
-	h.p.Send(key(tea.KeyEscape))
-	if r := ended(t, done, 5*time.Second); !errors.Is(r.err, ui.ErrLeave) {
-		t.Fatalf("%+v; want ErrLeave", r)
-	}
-	if w.env(t) != env || w.count() != 0 {
-		t.Errorf(".env %q, %d requests", w.env(t), w.count())
 	}
 }
 

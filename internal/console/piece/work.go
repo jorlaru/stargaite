@@ -28,6 +28,9 @@ func (w work) Update(msg tea.Msg) (Piece, *Answer) {
 	if k, ok := msg.(tea.KeyPressMsg); ok {
 		switch k.String() {
 		case "esc":
+			if w.q.Back { // during a replay
+				return w, &Answer{Err: ui.ErrBack}
+			}
 			return w, &Answer{Err: ui.ErrLeave}
 		case "ctrl+c":
 			return w, &Answer{Err: ui.ErrQuit}
@@ -38,5 +41,9 @@ func (w work) Update(msg tea.Msg) (Piece, *Answer) {
 
 func (w work) View(width, height int) string {
 	took := Dim(fmt.Sprintf(" %ds", int(w.now().Sub(w.start).Seconds())))
-	return fit([]string{w.q.Prompt + "…" + took, keys("esc", "stop", "ctrl+c", "quit")}, width, height, 0)
+	esc := "stop"
+	if w.q.Back {
+		esc = "back"
+	}
+	return fit([]string{w.q.Prompt + "…" + took, keys("esc", esc, "ctrl+c", "quit")}, width, height, 0)
 }

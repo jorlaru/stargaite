@@ -230,6 +230,7 @@ func (h *Host) RestoreOverride(o *Override) error {
 	if o.exists {
 		return h.replace("compose.override.yaml", "compose.override.", o.raw)
 	}
+	h.mark()
 	if err := os.Remove(filepath.Join(h.Dir, "compose.override.yaml")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
@@ -306,6 +307,7 @@ func (h *Host) replace(file, prefix, content string) error {
 // path in the clone, mode 0600, and returns its path; on a failure it
 // leaves none.
 func (h *Host) temporary(file, prefix, content string) (string, error) {
+	h.mark()
 	tmp, err := os.CreateTemp(filepath.Dir(filepath.Join(h.Dir, file)), prefix)
 	if err != nil {
 		return "", fmt.Errorf("no temporary file beside %s: %w", file, err)

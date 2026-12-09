@@ -176,6 +176,7 @@ func readRegular(path string) ([]byte, error) {
 // container's uid 65532 owns tls/, 0700 and 0600; otherwise TLSGroup's
 // group, 0750 and 0640, so the container that joins it reads them.
 func (h *Host) WriteTLS(ctx context.Context, files TLSFiles) error {
+	h.mark()
 	dir := filepath.Join(h.Dir, "tls")
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err

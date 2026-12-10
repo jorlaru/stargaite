@@ -20,6 +20,9 @@ when the request asks for it, and a second live run found a stream's usage as th
 created from it before keeps its stored declaration, and
 `stargaite providers set <name> --stream-usage request` updates it.
 
+A build from source keeps Go's module and build caches in BuildKit cache mounts, shared by later builds, instead of
+in a layer of about 0.5 GB for each build.
+
 ## Since phase 6
 
 `./setup.sh` is now the bootstrap of a guided console, `bin/stargaite-console`, which runs on the host: it checks

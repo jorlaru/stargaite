@@ -1,11 +1,14 @@
 # The Go stages run on the builder's platform and cross-compile for the
-# target's (TARGETOS, TARGETARCH): no emulation for another platform.
+# target's (TARGETOS, TARGETARCH): no emulation for another platform. Their
+# module and build caches are cache mounts, kept by BuildKit between builds
+# and never part of a layer: a build adds only its binaries.
 FROM --platform=$BUILDPLATFORM golang:1.27.4-trixie@sha256:b54b2639de8c1bfe538ec5ffc45f29b1932235ac5f6d63c059853646677112d9 AS build
 ARG VERSION=dev
 ARG TARGETOS TARGETARCH
 WORKDIR /src
 COPY . .
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -ldflags "-s -w -X github.com/jorlaru/stargaite/internal/cli.Version=${VERSION}" \
       -o /out/stargaite ./cmd/stargaite \
  && mkdir -m 0700 /out/data
@@ -17,7 +20,8 @@ ARG VERSION=dev
 ARG TARGETOS TARGETARCH
 WORKDIR /src
 COPY . .
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
       -ldflags "-s -w -X main.version=${VERSION}" \
       -o /out/stargaite-console ./cmd/stargaite-console
 

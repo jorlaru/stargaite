@@ -72,9 +72,9 @@ var Catalog = []Preset{
 		Protocol: domain.ProtocolOpenAI, BaseURL: "https://api.deepseek.com", APIKeyEnv: "DEEPSEEK_API_KEY", Billing: domain.BillingPayPerUse,
 		StreamUsage: domain.StreamUsageNative, GenAIProvider: "deepseek",
 	}},
-	{Name: "gemini", Untested: true, Provider: domain.Provider{
+	{Name: "gemini", Provider: domain.Provider{ // usage in a stream only with include_usage
 		Protocol: domain.ProtocolOpenAI, BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai", APIKeyEnv: "GEMINI_API_KEY", Billing: domain.BillingPayPerUse,
-		GenAIProvider: "gcp.gemini",
+		StreamUsage: domain.StreamUsageRequest, GenAIProvider: "gcp.gemini",
 	}},
 	{Name: "xai", Untested: true, Provider: domain.Provider{ // cost in ticks of 1e-10 USD; in streams only with include_usage
 		Protocol: domain.ProtocolOpenAI, BaseURL: "https://api.x.ai/v1", APIKeyEnv: "XAI_API_KEY", Billing: domain.BillingPayPerUse,

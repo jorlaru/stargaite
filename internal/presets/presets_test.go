@@ -40,8 +40,9 @@ func TestCatalogGolden(t *testing.T) {
 }
 
 // TestCatalog: the eighteen presets of kick-off section 7.2 in its order, the
-// last eight marked untested, none setting allow_private_network (AC-53), and
-// each one a valid provider but for the flag the kick-off says it needs.
+// last eight but gemini marked untested (gemini passed live-presets.yml), none
+// setting allow_private_network (AC-53), and each one a valid provider but for
+// the flag the kick-off says it needs.
 func TestCatalog(t *testing.T) {
 	names := []string{
 		"openai", "anthropic", "openrouter", "deepinfra", "minimax", "zai", "moonshot", "dashscope", "ollama", "tei",
@@ -56,7 +57,7 @@ func TestCatalog(t *testing.T) {
 	var got []string
 	for i, p := range presets.Catalog {
 		got = append(got, p.Name)
-		if p.Untested != (i >= 10) {
+		if p.Untested != (i >= 10 && p.Name != "gemini") {
 			t.Errorf("%s: untested %v", p.Name, p.Untested)
 		}
 		if p.AllowPrivateNetwork {

@@ -14,6 +14,12 @@ error in place of an answer, the `type`, `code` and `param` of its error object 
 provider's message is not among them. The attempt's log line carries them as `provider_type`, `provider_code` and
 `provider_param`.
 
+The `gemini` preset is no longer marked `untested`: it passed `live-presets.yml` (verify and the contract's usage
+cases) against the live service. It now declares `stream_usage: request`, since Google states that Gemini reports a
+stream's usage only when the request asks for it; that run was made before the declaration, so a stream's usage as
+the provider counts it is not yet checked live. A provider created from it before keeps its stored declaration, and
+`stargaite providers set <name> --stream-usage request` updates it.
+
 ## Since phase 6
 
 `./setup.sh` is now the bootstrap of a guided console, `bin/stargaite-console`, which runs on the host: it checks

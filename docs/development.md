@@ -52,7 +52,8 @@ branches and tags set to selected, `main` only, since a run can be started on an
 the keys to that ref's code. The first run must stop at "Waiting for review". Then, in `live`, for each preset to
 check, with `<PRESET>` its name in capitals such as `OPENROUTER`: the secret `STARGAITE_LIVE_<PRESET>_KEY`, a key
 created with a spending limit where the provider offers one; the variable `STARGAITE_LIVE_<PRESET>_MODEL`, that
-provider's cheapest chat model; and, if needed, the variable `STARGAITE_LIVE_<PRESET>_BASE_URL`. A run waits up to
+provider's cheapest chat model that answers within 16 tokens (a reasoning model may spend them all before it answers,
+and some providers then refuse the call); and, if needed, the variable `STARGAITE_LIVE_<PRESET>_BASE_URL`. A run waits up to
 30 days for its approval: reject or cancel one that is no longer wanted. Approve only once every preset job shows
 "Waiting for review": a job approved while still queued is left out of the approval and must be cancelled. The
 repository is public, so each run's log and summary are too: of a failed call `tests/live` prints the status, the

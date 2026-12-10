@@ -112,11 +112,11 @@
 	},
 	{
 		"name": "gemini",
-		"untested": true,
 		"protocol": "openai",
 		"base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
 		"api_key_env": "GEMINI_API_KEY",
 		"billing": "pay_per_use",
+		"stream_usage": "request",
 		"gen_ai_provider": "gcp.gemini"
 	},
 	{

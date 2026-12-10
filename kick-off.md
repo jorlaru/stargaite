@@ -261,7 +261,7 @@ providers, not models, and no preset sets `allow_private_network`.
 | `ollama` | `openai` | `http://localhost:11434/v1` | none | `billing: none`. Needs `--allow-private-network`. Embeddings take no token arrays; no rerank |
 | `tei` | `openai` | set by the operator | none | Text Embeddings Inference: embeddings under `/v1`, rerank at `/rerank`; one instance serves one model. `billing: none`. Usually needs `--allow-private-network` |
 | `deepseek` | `openai` | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` | — |
-| `gemini` | `openai` | `https://generativelanguage.googleapis.com/v1beta/openai` | `GEMINI_API_KEY` | Embeddings document only `input` and `model` |
+| `gemini` | `openai` | `https://generativelanguage.googleapis.com/v1beta/openai` | `GEMINI_API_KEY` | Embeddings document only `input` and `model`; usage in streams only when `include_usage` is set |
 | `xai` | `openai` | `https://api.x.ai/v1` | `XAI_API_KEY` | Reports the cost of each request in `usage.cost_in_usd_ticks`, in units of 1e-10 USD; in streams only when `include_usage` is set |
 | `mistral` | `openai` | `https://api.mistral.ai/v1` | `MISTRAL_API_KEY` | Embeddings take `output_dimension` and no token arrays. The preset's `forward` rule for `output_dimension` is a provider rule, so it holds on every endpoint: a chat request that sends it is forwarded and refused by the provider |
 | `groq` | `openai` | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` | New targets send the output cap as `max_completion_tokens` |
@@ -273,11 +273,11 @@ Any other OpenAI-compatible or Anthropic-compatible service is added with explic
 `stargaite providers add my-vllm --protocol openai --base-url http://vllm.internal:8000/v1 --allow-private-network --billing none`.
 
 Before v1 is released, the first ten presets of the table are validated against the live service. The other eight
-ship marked `untested` in the catalog, and the mark is removed in a release once a maintainer has run the contract
+start marked `untested` in the catalog (`gemini` has since lost its mark), and the mark is removed in a release once a maintainer has run the contract
 suite against them. The table shows only part of each preset's data; the rest (`billing`, `target_defaults`,
 `stream_usage`, `cost_report`, `gen_ai_provider`) is completed from each provider's public documentation before the
 golden test of the catalog is frozen (AC-53). `stream_usage` is `request` for `openai`, `minimax`, `moonshot`,
-`dashscope`, `ollama` and `xai`, `native` for `anthropic`, `openrouter`, `deepinfra`, `deepseek` and `mistral`, and
+`dashscope`, `ollama`, `gemini` and `xai`, `native` for `anthropic`, `openrouter`, `deepinfra`, `deepseek` and `mistral`, and
 undeclared where the documentation does not settle it, which asks for nothing (USE-8). `gen_ai_provider` is the
 well-known value of the pinned conventions (TEL-9) where one exists (`openai`, `anthropic`, `deepseek`, `gcp.gemini`,
 `x_ai`, `mistral`, `groq`, `ollama`, `moonshot_ai`), `openrouter` for OpenRouter, and undeclared otherwise, so spans

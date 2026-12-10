@@ -53,11 +53,13 @@ the keys to that ref's code. The first run must stop at "Waiting for review". Th
 check, with `<PRESET>` its name in capitals such as `OPENROUTER`: the secret `STARGAITE_LIVE_<PRESET>_KEY`, a key
 created with a spending limit where the provider offers one; the variable `STARGAITE_LIVE_<PRESET>_MODEL`, that
 provider's cheapest chat model; and, if needed, the variable `STARGAITE_LIVE_<PRESET>_BASE_URL`. A run waits up to
-30 days for its approval: reject or cancel one that is no longer wanted. The repository is public, so each run's log
-and summary are too: of a failed call `tests/live` prints the status and the error's code, never the provider's
-message; still, read a failed run's log and delete it if needed. The flow is `tests/live`, whose tests run it
-against the mock provider in `make ci`. The run changes nothing in the repository: removing a preset's `untested`
-mark stays a commit the owner approves, citing the run.
+30 days for its approval: reject or cancel one that is no longer wanted. Approve only once every preset job shows
+"Waiting for review": a job approved while still queued is left out of the approval and must be cancelled. The
+repository is public, so each run's log and summary are too: of a failed call `tests/live` prints the status, the
+error's code and, when the provider's text holds them, its error's type, code and param, never its message; still,
+read a failed run's log and delete it if needed. The flow is `tests/live`, whose tests run it against the mock
+provider in `make ci`. The run changes nothing in the repository: removing a preset's `untested` mark stays a commit
+the owner approves, citing the run.
 
 `tests/langfuse` sends the proxy's spans, with the `langfuse` preset, to a self-hosted Langfuse (v4.80.0, started with
 its own `docker compose`; use a disposable project) and reads them back through its public API: each trace readable,

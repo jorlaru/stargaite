@@ -19,8 +19,8 @@
 // the two processes that call the provider, in their environment, and is
 // never printed. The log and the summary are public, and a provider's own
 // text can name the account or show the key partly masked, which no
-// redaction matches: of a failed call only the status and the error's type
-// and code are printed, never the provider's message.
+// redaction matches: of a failed call only the status and the error's type,
+// code and param are printed, never the provider's message.
 package main
 
 import (
@@ -40,6 +40,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -470,8 +471,12 @@ func (c check) usage(ctx context.Context, block map[string]json.RawMessage) stri
 }
 
 // verified is the answer of targets verify without the provider's text: its
-// provider line dropped, its error cut to the code, any other line it may
-// gain dropped.
+// error cut to the code, its provider line to the error's type, code and
+// param (fields), any other line it may gain dropped. The provider's text is
+// what the gateway kept of the answer, its error's message, redacted and cut:
+// the fields are found only when that message is itself an error in JSON, as
+// a proxy may wrap one. They follow the code too, for a 400, whose text is
+// the error's message.
 func verified(answer []byte) string {
 	var b strings.Builder
 	for line := range strings.Lines(string(answer)) {
@@ -480,11 +485,65 @@ func verified(answer []byte) string {
 		case "effort", "sent", "status", "reasoning", "output", "body", "verified:", "failed:", "\n":
 			b.WriteString(line)
 		case "error":
-			code, _, _ := strings.Cut(strings.TrimSpace(rest), ":")
+			r := strings.TrimSpace(rest)
+			if u, err := strconv.Unquote(r); err == nil {
+				r = u
+			}
+			code, text, _ := strings.Cut(r, ":")
+			if t, c, p, ok := fields(text); ok {
+				code += fmt.Sprintf(" type=%s code=%s param=%s", t, c, p)
+			}
 			b.WriteString("error       " + code + "\n")
+		case "provider":
+			if t, c, p, ok := fields(strings.TrimSpace(rest)); ok {
+				_, _ = fmt.Fprintf(&b, "provider    type=%s code=%s param=%s\n", t, c, p)
+			} else {
+				b.WriteString("provider    (message not printed: the log is public)\n")
+			}
 		}
 	}
 	return b.String()
+}
+
+// shown is a value of the provider's error that may be printed: an enum or a
+// parameter name, never a sentence that could name the account.
+var shown = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,64}$`)
+
+// member is a type, code or param of an error in JSON that may be cut short:
+// a string, a number or null.
+var member = regexp.MustCompile(`"(type|code|param)"\s*:\s*("(?:[^"\\]|\\.)*"|-?[0-9]+|null)`)
+
+// fields is the type, code and param of the error in text, JSON or JSON cut
+// short, each "?" unless shown; ok says one was found. text may be quoted,
+// as the CLI prints a text with a control character in it. Only the members
+// after "error" count, so that Anthropic's "type": "error" is not taken.
+func fields(text string) (t, c, p string, ok bool) {
+	if s, err := strconv.Unquote(text); err == nil {
+		text = s
+	}
+	if i := strings.Index(text, `"error"`); i >= 0 {
+		text = text[i:]
+	} else {
+		return "?", "?", "?", false
+	}
+	found := map[string]string{}
+	for _, m := range member.FindAllStringSubmatch(text, -1) {
+		if _, seen := found[m[1]]; seen || m[2] == "null" {
+			continue
+		}
+		v := m[2]
+		if s, err := strconv.Unquote(v); err == nil {
+			v = s
+		}
+		found[m[1]] = v
+	}
+	value := func(k string) string {
+		if v, has := found[k]; has && shown.MatchString(v) {
+			return v
+		}
+		return "?"
+	}
+	return value("type"), value("code"), value("param"), len(found) > 0
 }
 
 // located is a message of a test, after its file and line.
@@ -492,7 +551,8 @@ var located = regexp.MustCompile(`^\s+\w+\.go:\d+: `)
 
 // tested is the output of the contract test without the provider's text:
 // the lines of go test, and each message cut before the answer it quotes,
-// which starts with "{", the answer's error type and code kept. Any other
+// which starts with "{", the answer's error type, code and param kept, as
+// fields finds them. Any other
 // line, such as the rest of a message over several lines, is counted only.
 func tested(output string) string {
 	var b strings.Builder
@@ -505,9 +565,8 @@ func tested(output string) string {
 			text, answer, quoted := strings.Cut(strings.TrimSuffix(line, "\n"), "{")
 			b.WriteString(text)
 			if quoted {
-				var e struct{ Error struct{ Type, Code string } }
-				_ = json.NewDecoder(strings.NewReader("{" + answer)).Decode(&e)
-				_, _ = fmt.Fprintf(&b, "[answer not printed: error type %q, code %q]", e.Error.Type, e.Error.Code)
+				t, c, p, _ := fields("{" + answer)
+				_, _ = fmt.Fprintf(&b, "[answer not printed: error type %q, code %q, param %q]", t, c, p)
 			}
 			b.WriteString("\n")
 		default:

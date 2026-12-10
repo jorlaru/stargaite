@@ -213,9 +213,9 @@ func (c *counted) Write(p []byte) (int, error) {
 // printed nowhere; the result is passed. A key the provider refuses, or a
 // rate limit, fails the verify, and TestUsage does not run: one call. A
 // refusal of TestUsage's first call fails it: two calls. Of each failure the
-// status and the error's code are printed, and nothing of the provider's
-// message, which names the account and shows the key, in clear and partly
-// masked. A provider that never answers fails at -timeout: the call is
+// status and the error's code are printed, and of the provider's text only
+// the type, code and param of an error in JSON, never its message, which
+// names the account and shows the key, in clear and partly masked. A provider that never answers fails at -timeout: the call is
 // cancelled and nothing else is sent. serve and the CLI get an environment of
 // their own: an admin key in the test's, too short for serve, would fail the
 // run.
@@ -238,6 +238,15 @@ func TestDryRun(t *testing.T) {
 		return mockprovider.Step{Status: status, Body: []byte(`{"error":{"message":"Incorrect API key provided: ` + key + `, also known as ` + masked +
 			`, in organization ` + account + `","type":"invalid_request_error","code":"` + code + `"}}`)}
 	}
+	// wrapped is an error whose message is the upstream's own error in JSON,
+	// as a proxy may answer: the gateway keeps only the message.
+	wrapped := func(status int, upstream string) mockprovider.Step {
+		quoted, _ := json.Marshal(upstream)
+		return mockprovider.Step{Status: status, Body: []byte(`{"error":{"message":` + string(quoted) + `}}`)}
+	}
+	secrets := "Incorrect API key provided: " + key + ", also known as " + masked + ", in organization " + account
+	openaiError := `{"error":{"message":"` + secrets + `","type":"invalid_request_error","code":"some_code","param":"max_completion_tokens"}}`
+	anthropicError := `{"type":"error","error":{"type":"not_found_error","message":"` + secrets + `"}}`
 	answered := mockprovider.Step{Status: 200, Body: []byte(`{"id":"chatcmpl-mock","object":"chat.completion","created":0,"model":"mock",` +
 		`"choices":[{"index":0,"message":{"role":"assistant","content":"391"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":2,"total_tokens":3}}`)}
 	verifyFailed := "| openai | mock-model | failed | not run | failed: targets verify |"
@@ -252,12 +261,21 @@ func TestDryRun(t *testing.T) {
 		{"anthropic", "anthropic", "X-Api-Key", key, `"max_tokens":16`, nil,
 			"| anthropic | mock-model | passed | passed | passed |", "--- PASS: TestUsage", 3, 0},
 		{"refused", "openai", "Authorization", "Bearer " + key, `"max_completion_tokens":16`,
-			[]mockprovider.Step{message(401, "invalid_api_key")}, verifyFailed, "status      401\nreasoning   -\noutput      0\nerror       upstream_auth_error\nbody ", 1, 1},
+			[]mockprovider.Step{message(401, "invalid_api_key")}, verifyFailed, "status      401\nreasoning   -\noutput      0\nerror       upstream_auth_error\nprovider    (message not printed: the log is public)\nbody ", 1, 1},
 		{"rate limited", "openai", "Authorization", "Bearer " + key, `"max_completion_tokens":16`,
-			[]mockprovider.Step{message(429, "rate_limit_exceeded")}, verifyFailed, "status      429\nreasoning   -\noutput      0\nerror       upstream_error\nbody ", 1, 1},
+			[]mockprovider.Step{message(429, "rate_limit_exceeded")}, verifyFailed, "status      429\nreasoning   -\noutput      0\nerror       upstream_error\nprovider    (message not printed: the log is public)\nbody ", 1, 1},
 		{"usage refused", "openai", "Authorization", "Bearer " + key, `"max_completion_tokens":16`,
 			[]mockprovider.Step{answered, message(400, "invalid_value")}, "| openai | mock-model | passed | failed | failed: TestUsage |",
-			`synchronous answer without usage: 400 [answer not printed: error type "invalid_request_error", code "upstream_error"]`, 2, 1},
+			`synchronous answer without usage: 400 [answer not printed: error type "invalid_request_error", code "upstream_error", param "?"]`, 2, 1},
+		{"bad request", "openai", "Authorization", "Bearer " + key, `"max_completion_tokens":16`,
+			[]mockprovider.Step{wrapped(400, openaiError)}, verifyFailed,
+			"status      400\nreasoning   -\noutput      0\nerror       upstream_error type=invalid_request_error code=some_code param=max_completion_tokens\nbody ", 1, 1},
+		{"not found", "anthropic", "X-Api-Key", key, `"max_tokens":16`,
+			[]mockprovider.Step{wrapped(404, anthropicError)}, "| anthropic | mock-model | failed | not run | failed: targets verify |",
+			"error       upstream_error\nprovider    type=not_found_error code=? param=?\nbody ", 1, 1},
+		{"not found, a sentence", "anthropic", "X-Api-Key", key, `"max_tokens":16`,
+			[]mockprovider.Step{{Status: 404, Body: []byte(anthropicError)}}, "| anthropic | mock-model | failed | not run | failed: targets verify |",
+			"error       upstream_error\nprovider    (message not printed: the log is public)\nbody ", 1, 1},
 		{"timeout", "openai", "Authorization", "Bearer " + key, `"max_completion_tokens":16`,
 			[]mockprovider.Step{{Delay: time.Minute}}, verifyFailed, "--max-output-tokens 16: signal: killed\n", 1, 1},
 	} {
@@ -300,5 +318,23 @@ func TestDryRun(t *testing.T) {
 				t.Errorf("the output does not show %q:\n%s", c.shows, stdout.String())
 			}
 		})
+	}
+}
+
+// TestFields: of the provider's text only an error's type, code and param
+// are printed, each an enum or a name, else "?": from JSON cut short, a
+// numeric code, a quoted line; a text with none of them is not printed.
+func TestFields(t *testing.T) {
+	for _, c := range []struct{ answer, want string }{
+		{`provider    {"error":{"message":"org-SECRET123","type":"invalid_request_error","code":1113,"param":"max_tok`,
+			"provider    type=invalid_request_error code=1113 param=?\n"},
+		{`provider    {"type":"error","error":{"type":"org-SECRET123 is over its limit","code":null}}`, "provider    type=? code=? param=?\n"},
+		{`provider    "{\"error\":{\"code\":\"some_code\",\"message\":\"a\\nb org-SECRET123\"}}\n"`, "provider    type=? code=some_code param=?\n"},
+		{`provider    Incorrect key org-SECRET123, "type": "x"`, "provider    (message not printed: the log is public)\n"},
+		{`error       upstream_error: the provider answered 404`, "error       upstream_error\n"},
+	} {
+		if got := verified([]byte(c.answer + "\n")); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.answer, got, c.want)
+		}
 	}
 }

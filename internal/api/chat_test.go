@@ -96,7 +96,7 @@ func TestChatHeaders(t *testing.T) {
 	t.Cleanup(srv.Close)
 	tokens := f.apply(t, strings.Replace(chatConfig, "MOCK", srv.URL, 1))
 	tools := `,"tools":[{"type":"function","function":{"name":"f"}}]`
-	echo := []byte(`{"error":{"message":"bad key ` + planted + `MOCK_KEY"}}`)
+	echo := []byte(`{"error":{"message":"bad key ` + planted + `MOCK_KEY","code":"` + planted + `MOCK_KEY"}}`)
 
 	for _, tc := range []struct {
 		name, key, body string
@@ -142,10 +142,10 @@ func TestChatHeaders(t *testing.T) {
 			status: 400, code: "upstream_error", target: "mock/up-2", upstream: chatBody("up-2", ""), message: "bad thing"},
 		{name: "provider 404", key: "agent", body: chatBody("plain", ""), step: &mockprovider.Step{Status: 404, Body: []byte(`{"error":{"message":"no model up-2"}}`)},
 			status: 502, code: "upstream_error", target: "mock/up-2", upstream: chatBody("up-2", ""), message: "the provider answered 404"},
-		{name: "provider 422", key: "agent", body: chatBody("plain", ""), step: &mockprovider.Step{Status: 422, Body: []byte(`{"error":{"message":"too long"}}`)},
+		{name: "provider 422", key: "agent", body: chatBody("plain", ""), step: &mockprovider.Step{Status: 422, Body: []byte(`{"error":{"message":"too long","type":"invalid_request_error","param":"messages"}}`)},
 			status: 422, code: "upstream_error", target: "mock/up-2", upstream: chatBody("up-2", ""), message: "too long"},
 		{name: "provider 429 naming the account", key: "agent", body: chatBody("plain", ""), step: &mockprovider.Step{Status: 429, Header: http.Header{"Retry-After": {"3"}},
-			Body: []byte(`{"error":{"message":"Rate limit reached in organization org-operator: Limit 30000"}}`)},
+			Body: []byte(`{"error":{"message":"Rate limit reached in organization org-operator: Limit 30000","type":"requests","code":"rate_limit_exceeded"}}`)},
 			status: 429, code: "upstream_error", target: "mock/up-2", upstream: chatBody("up-2", ""), message: "the provider answered 429"},
 		{name: "provider 401 echoing the credential", key: "agent", body: chatBody("plain", ""), step: &mockprovider.Step{Status: 401, Body: echo},
 			status: 502, code: "upstream_auth_error", target: "mock/up-2", upstream: chatBody("up-2", ""), message: "the provider refused the operator's credential"},
@@ -276,6 +276,8 @@ func TestChatHeaders(t *testing.T) {
 		t.Errorf("provider texts on the attempt lines %q", texts)
 	}
 	if !strings.Contains(log, `"msg":"attempt"`) || !strings.Contains(log, `"usage":{"input":1,"cache_read":0,"cache_write":0,"output":2}`) ||
+		!strings.Contains(log, `"provider_type":"requests","provider_code":"rate_limit_exceeded","provider_param":""`) ||
+		!strings.Contains(log, `"provider_type":"invalid_request_error","provider_code":"","provider_param":"messages"`) ||
 		!strings.Contains(log, `"response_model":"mock","finish_reason":"stop"`) || !strings.Contains(log, `"alias":"fast","attempts":1,"status":200`) {
 		t.Errorf("log %s", log)
 	}

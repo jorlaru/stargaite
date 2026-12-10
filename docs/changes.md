@@ -9,6 +9,11 @@ check passed among them, and the error says so; they no longer stay in no alias,
 could remove. Esc or Ctrl-C during the
 check still keeps them, named as kept ([#4](https://github.com/jorlaru/stargaite/issues/4)).
 
+`targets verify` prints, for every call the provider answered with a non-`2xx` status, a `400` included, or with an
+error in place of an answer, the `type`, `code` and `param` of its error object on a `cause` line, and `--json` carries them as `provider_error`; the
+provider's message is not among them. The attempt's log line carries them as `provider_type`, `provider_code` and
+`provider_param`.
+
 ## Since phase 6
 
 `./setup.sh` is now the bootstrap of a guided console, `bin/stargaite-console`, which runs on the host: it checks

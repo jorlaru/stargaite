@@ -472,7 +472,8 @@ func (c check) usage(ctx context.Context, block map[string]json.RawMessage) stri
 
 // verified is the answer of targets verify without the provider's text: its
 // error cut to the code, its provider line to the error's type, code and
-// param (fields), any other line it may gain dropped. The provider's text is
+// param (fields), its cause line to the same three, each re-checked, any
+// other line it may gain dropped. The provider's text is
 // what the gateway kept of the answer, its error's message, redacted and cut:
 // the fields are found only when that message is itself an error in JSON, as
 // a proxy may wrap one. They follow the code too, for a 400, whose text is
@@ -494,6 +495,18 @@ func verified(answer []byte) string {
 				code += fmt.Sprintf(" type=%s code=%s param=%s", t, c, p)
 			}
 			b.WriteString("error       " + code + "\n")
+		case "cause":
+			b.WriteString("cause      ")
+			for f := range strings.FieldsSeq(rest) {
+				k, v, _ := strings.Cut(f, "=")
+				if k == "type" || k == "code" || k == "param" {
+					if !shown.MatchString(v) {
+						v = "?"
+					}
+					b.WriteString(" " + k + "=" + v)
+				}
+			}
+			b.WriteString("\n")
 		case "provider":
 			if t, c, p, ok := fields(strings.TrimSpace(rest)); ok {
 				_, _ = fmt.Fprintf(&b, "provider    type=%s code=%s param=%s\n", t, c, p)
@@ -507,7 +520,7 @@ func verified(answer []byte) string {
 
 // shown is a value of the provider's error that may be printed: an enum or a
 // parameter name, never a sentence that could name the account.
-var shown = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,64}$`)
+var shown = regexp.MustCompile(`^[A-Za-z0-9_.:\[\]-]{1,64}$`)
 
 // member is a type, code or param of an error in JSON that may be cut short:
 // a string, a number or null.

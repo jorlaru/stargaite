@@ -514,8 +514,8 @@ func TestVerifyWait(t *testing.T) {
 // TestVerifyProviderMessage: targets verify is the operator's own tool, so a
 // call the provider refused carries the provider's text beside the fixed
 // error, redacted and cut to 2,000 characters as on the attempt's log line
-// (RSN-9, phase-5 design C52): a provider that echoes its credential does
-// not show it. Control: a client of the data plane still gets the fixed text
+// (RSN-9, phase-5 design C52): a provider that echoes its credential, in
+// its text or in its error's code, does not show it. Control: a client of the data plane still gets the fixed text
 // alone (kick-off section 15).
 func TestVerifyProviderMessage(t *testing.T) {
 	f := newVerifyFixture(t)
@@ -523,13 +523,16 @@ func TestVerifyProviderMessage(t *testing.T) {
 	f.must(t, http.StatusOK, http.MethodPatch, "/admin/v1/providers/mock", `{"api_key_env":"MOCK_KEY"}`)
 	text := "The model m does not exist for key " + planted + ". " + strings.Repeat("x", 3000)
 	want := strings.ReplaceAll(text, planted, "[redacted]")[:2000]
-	refusal := mockprovider.Step{Status: 404, Body: []byte(`{"error":{"message":"` + text + `"}}`)}
+	refusal := mockprovider.Step{Status: 404, Body: []byte(`{"error":{"message":"` + text + `","code":"` + planted + `"}}`)}
 	f.mock.Script(refusal, refusal, refusal)
 	v := f.verify(t, "mock/m", `{}`)
 	if v.OK || len(v.Calls) != 3 {
 		t.Fatalf("a run on a refused model id: %+v", v)
 	}
 	for _, c := range v.Calls {
+		if call, _ := json.Marshal(c); strings.Contains(string(call), planted) {
+			t.Errorf("call %s holds the credential: %s", c.Effort, call)
+		}
 		if c.Status != 404 || c.Error == nil || c.Error.Message != "the provider answered 404" || c.ProviderMessage != want {
 			t.Errorf("call %s: status %d, error %+v, provider message %.80q (%d)", c.Effort, c.Status, c.Error, c.ProviderMessage, len(c.ProviderMessage))
 		}
@@ -551,6 +554,24 @@ func TestVerifyProviderMessage(t *testing.T) {
 		}
 	}
 	f.records(t, 3+len(v.Calls))
+
+	// Any non-2xx answer, the client's class too, carries its error's type,
+	// code and param, never its message.
+	openai := mockprovider.Step{Status: 400, Body: []byte(`{"error":{"message":"` + reason + ` for org-SECRET123","type":"invalid_request_error",` +
+		`"param":"temperature","code":"unsupported_value"}}`)}
+	f.mock.Script(openai, openai, openai)
+	v = f.verify(t, "mock/m", `{}`)
+	cause := domain.ProviderCause{Type: "invalid_request_error", Code: "unsupported_value", Param: "temperature"}
+	if v.OK || len(v.Calls) == 0 {
+		t.Fatalf("a run the provider refused with an OpenAI error: %+v", v)
+	}
+	for _, c := range v.Calls {
+		p, _ := json.Marshal(c.ProviderError)
+		if c.Status != 400 || c.ProviderError == nil || *c.ProviderError != cause || strings.Contains(string(p), "SECRET") || strings.Contains(string(p), reason) {
+			t.Errorf("call %s: status %d, provider error %s", c.Effort, c.Status, p)
+		}
+	}
+	f.records(t, 3+2*len(v.Calls))
 
 	f.mock.Script(refusal)
 	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"fast","messages":[{"role":"user","content":"hi"}]}`))

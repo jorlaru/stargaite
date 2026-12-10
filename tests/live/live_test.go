@@ -261,9 +261,9 @@ func TestDryRun(t *testing.T) {
 		{"anthropic", "anthropic", "X-Api-Key", key, `"max_tokens":16`, nil,
 			"| anthropic | mock-model | passed | passed | passed |", "--- PASS: TestUsage", 3, 0},
 		{"refused", "openai", "Authorization", "Bearer " + key, `"max_completion_tokens":16`,
-			[]mockprovider.Step{message(401, "invalid_api_key")}, verifyFailed, "status      401\nreasoning   -\noutput      0\nerror       upstream_auth_error\nprovider    (message not printed: the log is public)\nbody ", 1, 1},
+			[]mockprovider.Step{message(401, "invalid_api_key")}, verifyFailed, "status      401\nreasoning   -\noutput      0\nerror       upstream_auth_error\ncause       type=invalid_request_error code=invalid_api_key\nprovider    (message not printed: the log is public)\nbody ", 1, 1},
 		{"rate limited", "openai", "Authorization", "Bearer " + key, `"max_completion_tokens":16`,
-			[]mockprovider.Step{message(429, "rate_limit_exceeded")}, verifyFailed, "status      429\nreasoning   -\noutput      0\nerror       upstream_error\nprovider    (message not printed: the log is public)\nbody ", 1, 1},
+			[]mockprovider.Step{message(429, "rate_limit_exceeded")}, verifyFailed, "status      429\nreasoning   -\noutput      0\nerror       upstream_error\ncause       type=invalid_request_error code=rate_limit_exceeded\nprovider    (message not printed: the log is public)\nbody ", 1, 1},
 		{"usage refused", "openai", "Authorization", "Bearer " + key, `"max_completion_tokens":16`,
 			[]mockprovider.Step{answered, message(400, "invalid_value")}, "| openai | mock-model | passed | failed | failed: TestUsage |",
 			`synchronous answer without usage: 400 [answer not printed: error type "invalid_request_error", code "upstream_error", param "?"]`, 2, 1},
@@ -275,7 +275,10 @@ func TestDryRun(t *testing.T) {
 			"error       upstream_error\nprovider    type=not_found_error code=? param=?\nbody ", 1, 1},
 		{"not found, a sentence", "anthropic", "X-Api-Key", key, `"max_tokens":16`,
 			[]mockprovider.Step{{Status: 404, Body: []byte(anthropicError)}}, "| anthropic | mock-model | failed | not run | failed: targets verify |",
-			"error       upstream_error\nprovider    (message not printed: the log is public)\nbody ", 1, 1},
+			"error       upstream_error\ncause       type=not_found_error\nprovider    (message not printed: the log is public)\nbody ", 1, 1},
+		{"openai 400", "openai", "Authorization", "Bearer " + key, `"max_completion_tokens":16`,
+			[]mockprovider.Step{{Status: 400, Body: []byte(openaiError)}}, verifyFailed,
+			"status      400\nreasoning   -\noutput      0\nerror       upstream_error\ncause       type=invalid_request_error code=some_code param=max_completion_tokens\nbody ", 1, 1},
 		{"timeout", "openai", "Authorization", "Bearer " + key, `"max_completion_tokens":16`,
 			[]mockprovider.Step{{Delay: time.Minute}}, verifyFailed, "--max-output-tokens 16: signal: killed\n", 1, 1},
 	} {
@@ -306,6 +309,11 @@ func TestDryRun(t *testing.T) {
 					t.Errorf("%s %s: %s %q, body %s", call.Method, call.Path, c.header, call.Header.Get(c.header), call.Body)
 				}
 			}
+			// serve is gone when run returns, but the mock's handler learns of
+			// the closed connection on its own time: wait for it, 5 s at most.
+			for deadline := time.Now().Add(5 * time.Second); c.name == "timeout" && len(calls) == 1 && calls[0].Ended.IsZero() && time.Now().Before(deadline); calls = mock.Calls() {
+				time.Sleep(20 * time.Millisecond)
+			}
 			if c.name == "timeout" && (len(calls) != 1 || !calls[0].Cancelled) {
 				t.Errorf("the hanging call was not cancelled: %+v", calls)
 			}
@@ -323,7 +331,8 @@ func TestDryRun(t *testing.T) {
 
 // TestFields: of the provider's text only an error's type, code and param
 // are printed, each an enum or a name, else "?": from JSON cut short, a
-// numeric code, a quoted line; a text with none of them is not printed.
+// numeric code, a quoted line; a text with none of them is not printed; a
+// cause line keeps its three fields, each re-checked.
 func TestFields(t *testing.T) {
 	for _, c := range []struct{ answer, want string }{
 		{`provider    {"error":{"message":"org-SECRET123","type":"invalid_request_error","code":1113,"param":"max_tok`,
@@ -332,6 +341,8 @@ func TestFields(t *testing.T) {
 		{`provider    "{\"error\":{\"code\":\"some_code\",\"message\":\"a\\nb org-SECRET123\"}}\n"`, "provider    type=? code=some_code param=?\n"},
 		{`provider    Incorrect key org-SECRET123, "type": "x"`, "provider    (message not printed: the log is public)\n"},
 		{`error       upstream_error: the provider answered 404`, "error       upstream_error\n"},
+		{`cause       type=invalid_request_error code=org-SECRET123,x param=p extra=org-SECRET123`, "cause       type=invalid_request_error code=? param=p\n"},
+		{`cause       type=invalid_request_error param=messages[0].role`, "cause       type=invalid_request_error param=messages[0].role\n"},
 	} {
 		if got := verified([]byte(c.answer + "\n")); got != c.want {
 			t.Errorf("%s: got %q, want %q", c.answer, got, c.want)

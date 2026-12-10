@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -106,18 +108,19 @@ type attempt struct {
 	gen                       uint64 // of the breaker permit, for Release
 	target                    *config.Target
 	out                       *plan.Outgoing
-	status                    int             // the effective status (RES-2); 0 when no response arrived
-	end                       verdict         // how it ended (classify)
-	cause                     error           // what ended it early: a timer, client gone, a transport, read or relay failure; nil otherwise
-	text                      string          // the provider's text of a failure, redacted and cut (settle); "" when it has none
-	obs                       domain.Observed // design section 11
-	sent                      atomic.Bool     // the whole request was written to the provider (WroteRequest)
-	written                   bool            // a byte reached the client: no other answer from here
-	complete                  bool            // the answer was read to its end: a synchronous body observed, or a stream's last event
-	started, firstByte, ended time.Time       // the service clock; firstByte: when the response headers arrived
-	firstEvent                time.Time       // the first upstream event of a stream (ttft_ms)
-	rec                       usage.Record    // made by finish
-	answer                    []byte          // the answer relayed, when rq.content: at most content_max_bytes + 1 (capture)
+	status                    int                   // the effective status (RES-2); 0 when no response arrived
+	end                       verdict               // how it ended (classify)
+	cause                     error                 // what ended it early: a timer, client gone, a transport, read or relay failure; nil otherwise
+	text                      string                // the provider's text of a failure, redacted and cut (settle); "" when it has none
+	provider                  *domain.ProviderCause // the type, code and param of a non-2xx body (settle); nil when it has none
+	obs                       domain.Observed       // design section 11
+	sent                      atomic.Bool           // the whole request was written to the provider (WroteRequest)
+	written                   bool                  // a byte reached the client: no other answer from here
+	complete                  bool                  // the answer was read to its end: a synchronous body observed, or a stream's last event
+	started, firstByte, ended time.Time             // the service clock; firstByte: when the response headers arrived
+	firstEvent                time.Time             // the first upstream event of a stream (ttft_ms)
+	rec                       usage.Record          // made by finish
+	answer                    []byte                // the answer relayed, when rq.content: at most content_max_bytes + 1 (capture)
 }
 
 // capture adds data, the synchronous body or one relayed event's data, to
@@ -634,10 +637,11 @@ func ms(v int64) time.Duration { return time.Duration(v) * time.Millisecond }
 // answer. The cause is err, else relayErr. The provider's text is read once:
 // from a non-2xx body, or from the error the provider reported in place of
 // an answer, never from any other 2xx body (OPS-9); the credential is
-// replaced in it before it is cut (SEC-5). The verdict is classify's. When
-// nothing was written, an error with a status in place of an answer makes
-// that status the attempt's, and the cause says it came inside the status
-// line's.
+// replaced in it before it is cut (SEC-5). The error's type, code and param
+// come from the same body, none of them when one holds the credential. The
+// verdict is classify's. When nothing was written, an error with a status in
+// place of an answer makes that status the attempt's, and the cause says it
+// came inside the status line's.
 func settle(ctx context.Context, a *attempt, stream bool, header http.Header, body []byte, err, relayErr error) {
 	if err != nil && ctx.Err() != nil && !errors.Is(err, errClientGone) {
 		err = context.Cause(ctx)
@@ -651,8 +655,15 @@ func settle(ctx context.Context, a *attempt, stream bool, header http.Header, bo
 	switch {
 	case errors.As(relayErr, &pe):
 		a.text = cut(credential.Redact(pe.Message))
+		a.provider = causeOf(body)
 	case a.status != 0 && a.status/100 != 2:
 		a.text = cut(credential.Redact(message(body)))
+		a.provider = causeOf(body)
+	}
+	if p := a.provider; p != nil {
+		if s := p.Type + " " + p.Code + " " + p.Param; credential.Redact(s) != s {
+			a.provider = nil // a value that echoes the credential: none is shown (SEC-5)
+		}
 	}
 	a.end = classify(stream, a.status, a.cause, header, a.text, relayErr)
 	if a.end.err != nil {
@@ -888,6 +899,52 @@ func message(body []byte) string {
 	return ""
 }
 
+// causeValue is a type, code or param that may be shown: an enum or a name,
+// never a sentence that could carry the account.
+var causeValue = regexp.MustCompile(`^[A-Za-z0-9_.:\[\]-]{1,64}$`)
+
+// causeOf is the type, code and param of the error object in a provider's
+// error body: OpenAI's error.type, code and param (messages[0].role
+// included), Anthropic's error.type, Google's error.status, a string, as the
+// type and its numeric error.code, the object also inside a top-level array;
+// nil when it has none. The message is never read: a value is kept only when
+// causeValue matches it. A cause a proxy wraps in its own error is not
+// unwrapped.
+func causeOf(body []byte) *domain.ProviderCause {
+	type wrap struct {
+		Error map[string]jsontext.Value `json:"error"`
+	}
+	var w wrap
+	if json.Unmarshal(body, &w) != nil {
+		var list []wrap
+		if json.Unmarshal(body, &list) != nil || len(list) == 0 {
+			return nil
+		}
+		w = list[0]
+	}
+	c := domain.ProviderCause{Type: causeField(w.Error["type"]), Code: causeField(w.Error["code"]), Param: causeField(w.Error["param"])}
+	if st := w.Error["status"]; st.Kind() == '"' {
+		c.Type = cmp.Or(c.Type, causeField(st))
+	}
+	if c == (domain.ProviderCause{}) {
+		return nil
+	}
+	return &c
+}
+
+// causeField is v, a JSON string or number, as text when causeValue matches
+// it; "" otherwise (null, a bool, an object, a sentence).
+func causeField(v jsontext.Value) string {
+	s, ok := unquote(v)
+	if !ok && v.Kind() == '0' {
+		s = string(v)
+	}
+	if !causeValue.MatchString(s) {
+		return ""
+	}
+	return s
+}
+
 // finish ends one provider call (design section 11, point 2) after its last
 // byte, its failure or a panic: the circuit's permit goes back with the
 // call's verdict (None on a panic), then the usage record (phase-3 design
@@ -926,6 +983,9 @@ func (h *handler) finish(rq *request, a *attempt) {
 	// The WARN is the alert, rate-limited; this line is the record.
 	if text := a.logged(); text != "" {
 		attrs = append(attrs, "provider_message", text)
+	}
+	if p := a.provider; p != nil {
+		attrs = append(attrs, "provider_type", p.Type, "provider_code", p.Code, "provider_param", p.Param)
 	}
 	if a.end.operator {
 		if n, ok := h.upstream.tick(a.ended); ok {

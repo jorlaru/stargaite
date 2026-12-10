@@ -472,10 +472,13 @@ build as live traffic, so the body printed is the exact one sent, translated tow
 output cap sent is `--max-output-tokens`, written under the target's `output_cap_param` (`max_tokens` toward
 `anthropic`) and listed as added; it is required for an `anthropic` target and may not exceed the target's
 `max_output_tokens`. For each call it prints the level asked, the effort sent, the provider's status, the reasoning and
-output tokens and the body, and for a call the provider refused its error and, on a line of its own, the provider's own
-text as the attempt's log line carries it (credential redacted, at most 2,000 characters), such as why a model id was
-not found; then `verified` or `failed`. It exits `0` only when every call answered `2xx`, and `--json` gives every
-body's exact bytes and the text as `provider_message`. The calls cost tokens: they are recorded under the key `_verify`
+output tokens and the body, and for a call the provider refused its error, the `type`, `code` and `param` of the
+provider's error object on a `cause` line (each kept only when it matches `^[A-Za-z0-9_.:\[\]-]{1,64}$`, none when
+one holds the credential, for every non-`2xx` answer, a `400` included, and for an error sent in place of an answer;
+a cause a proxy wraps in its own error is not unwrapped) and, on a line of its own, the provider's own text as the
+attempt's log line carries it (credential redacted, at most 2,000 characters), such as why a model id was not found;
+then `verified` or `failed`. It exits `0` only when every call answered `2xx`, and `--json` gives every body's exact bytes, the cause as
+`provider_error` and the text as `provider_message`. The calls cost tokens: they are recorded under the key `_verify`
 with an empty alias, count toward the global budget and the provider's quota (and are refused, `402` or `429`, when
 either is exhausted), and pass no key or alias limit; they neither open nor obey a target's circuit. A successful run is
 stored with its date and the proxy version, which `targets show` and `targets list` print as `verified_at` (Unix

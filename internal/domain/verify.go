@@ -21,6 +21,18 @@ type VerifyCall struct {
 	// carries it, redacted and cut, wherever the error does not: the reason a
 	// provider gave for refusing the operator's own call.
 	ProviderMessage string `json:"provider_message,omitempty"`
+	// ProviderError is the error object's type, code and param of any non-2xx
+	// answer: why the provider refused, without its message.
+	ProviderError *ProviderCause `json:"provider_error,omitempty"`
+}
+
+// ProviderCause is the type, code and param of a provider's error body, each
+// kept only when it is an enum or a name (^[A-Za-z0-9_.:\[\]-]{1,64}$), so that
+// it can be shown where the provider's message cannot.
+type ProviderCause struct {
+	Type  string `json:"type,omitempty"`
+	Code  string `json:"code,omitempty"`
+	Param string `json:"param,omitempty"`
 }
 
 // Verification is the result of one verify run (RSN-9). It lives here, not in

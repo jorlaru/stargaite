@@ -582,7 +582,8 @@ body        {}
 }
 
 // TestVerifyRender: targets verify prints one block per call, the provider's
-// own text on a line of its own when the answer carries it, then verified
+// own text on a line of its own when the answer carries it, its error's
+// type, code and param on a cause line, the empty ones left out, then verified
 // or failed; it exits 0 only when every call answered 2xx (ok), with --json
 // too, and text from the server never reaches the terminal raw.
 func TestVerifyRender(t *testing.T) {
@@ -590,7 +591,7 @@ func TestVerifyRender(t *testing.T) {
 		`{"effort":"","effort_sent":null,"status":0,"reasoning_tokens":null,"output_tokens":0,"body":"{}\n","request_id":"B",` +
 		`"error":{"message":"the global budget is exhausted","type":"billing_error","code":"budget_exceeded"}},` +
 		`{"effort":"high","effort_sent":"high","status":404,"reasoning_tokens":null,"output_tokens":0,"body":"{}","request_id":"C",` +
-		`"error":{"message":"the provider answered 404","type":"api_error","code":"upstream_error"},"provider_message":"no such model: m\n"}]`
+		`"error":{"message":"the provider answered 404","type":"api_error","code":"upstream_error"},"provider_message":"no such model: m\n","provider_error":{"type":"invalid_request_error","code":"model_not_found","param":"a\u001bb"}}]`
 	blocks := `effort      low
 sent        low
 status      200
@@ -612,6 +613,7 @@ status      404
 reasoning   -
 output      0
 error       upstream_error: the provider answered 404
+cause       "type=invalid_request_error code=model_not_found param=a\x1bb"
 provider    "no such model: m\n"
 body        {}
 

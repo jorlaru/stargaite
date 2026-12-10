@@ -531,14 +531,15 @@ func verified(w io.Writer, answer []byte) error {
 		OK     bool   `json:"ok"`
 		Stored bool   `json:"stored"`
 		Calls  []struct {
-			Effort          string        `json:"effort"`
-			EffortSent      *string       `json:"effort_sent"`
-			Status          int           `json:"status"`
-			ReasoningTokens *int64        `json:"reasoning_tokens"`
-			OutputTokens    int64         `json:"output_tokens"`
-			Body            string        `json:"body"`
-			Error           *domain.Error `json:"error"`
-			ProviderMessage string        `json:"provider_message"`
+			Effort          string                `json:"effort"`
+			EffortSent      *string               `json:"effort_sent"`
+			Status          int                   `json:"status"`
+			ReasoningTokens *int64                `json:"reasoning_tokens"`
+			OutputTokens    int64                 `json:"output_tokens"`
+			Body            string                `json:"body"`
+			Error           *domain.Error         `json:"error"`
+			ProviderMessage string                `json:"provider_message"`
+			ProviderError   *domain.ProviderCause `json:"provider_error"`
 		} `json:"calls"`
 	}
 	if err := json.Unmarshal(answer, &v); err != nil {
@@ -557,6 +558,15 @@ func verified(w io.Writer, answer []byte) error {
 		line("output", strconv.FormatInt(c.OutputTokens, 10))
 		if c.Error != nil {
 			line("error", printable(c.Error.Code+": "+c.Error.Message))
+		}
+		if p := c.ProviderError; p != nil {
+			var parts []string
+			for _, f := range [][2]string{{"type", p.Type}, {"code", p.Code}, {"param", p.Param}} {
+				if f[1] != "" {
+					parts = append(parts, f[0]+"="+f[1])
+				}
+			}
+			line("cause", printable(strings.Join(parts, " ")))
 		}
 		if c.ProviderMessage != "" {
 			line("provider", printable(c.ProviderMessage))

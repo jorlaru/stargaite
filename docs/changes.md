@@ -15,9 +15,9 @@ provider's message is not among them. The attempt's log line carries them as `pr
 `provider_param`.
 
 The `gemini` preset is no longer marked `untested`: it passed `live-presets.yml` (verify and the contract's usage
-cases) against the live service. It now declares `stream_usage: request`, since Google states that Gemini reports a
-stream's usage only when the request asks for it; that run was made before the declaration, so a stream's usage as
-the provider counts it is not yet checked live. A provider created from it before keeps its stored declaration, and
+cases) against the live service. It now declares `stream_usage: request`, since Gemini reports a stream's usage only
+when the request asks for it, and a second live run found a stream's usage as the provider counts it. A provider
+created from it before keeps its stored declaration, and
 `stargaite providers set <name> --stream-usage request` updates it.
 
 ## Since phase 6
